@@ -1,73 +1,80 @@
-import { local, line, oval, path, box, gradient, shadow, lettering, drawText } from './renderer.js';
+// 2D 平涂手绘厨具绘制：陶土砂锅、灶火、汤桶、米粉篓、出餐碗、垃圾桶。
+// 风格规范：平涂色块 + 2 阶手绘明暗 + 干净深暖棕描边（#3b201c），零 3D 渲染/金属反射。
+import { local, line, oval, path, box, shadow, lettering, drawText } from './renderer.js';
 import { food, noodles, porcelain } from './food.js';
 import { POT_PRICES, TRASH_LOSS, INGREDIENT_MAP } from './kitchen.js';
 
-const ink = '#321e29';
-const gold = '#ffde74';
-const metal = c => gradient(c, -67, 0, 134, 0, '#62748a', '#fffcee', '#a3bbcb', '#d4e5e7', '#71819a', '#475770');
-const glaze = c => gradient(c, -119, 0, 238, 14, '#281d2b', '#825044', '#482933', '#211b29', '#59373a');
+const ink = '#3b201c';
+const gold = '#ffd84d';
 
+// 2D 平涂手绘火焰（红橙外焰 + 明黄内焰，干净描边）
 function flame(c, x, y, size) {
   local(c, x, y, size);
-  path(c, '#ff5720', '#8c2119', 2, [-4, 22], [-26, 17, -21, 0, -14, -11],
-    [-15, -3, -7, 0], [-10, -18, 3, -17, 2, -31], [24, -14, 11, -8, 15, -5],
-    [19, -10, 18, -14], [30, 9, 15, 27, -4, 22]);
-  path(c, '#ffe354', null, 0, [-4, 21], [-15, 14, -3, 1, 0, -8],
-    [3, 4, 17, 7, 7, 20]);
+  path(c, '#f35321', '#822215', 2.4, [-4, 22], [-25, 16, -20, 0, -13, -10],
+    [-14, -3, -7, 0], [-10, -18, 3, -17, 2, -30], [22, -13, 11, -7, 14, -4],
+    [18, -9, 17, -13], [28, 8, 14, 26, -4, 22]);
+  path(c, '#ffe159', null, 0, [-3, 20], [-14, 13, -3, 1, 0, -8],
+    [3, 4, 15, 7, 6, 19]);
   c.restore();
 }
 
+// 2D 平涂铸铁灶圈（哑光深灰蓝平涂，禁止金属拉丝渐变）
 function hob(c, burning, t) {
-  shadow(c, 0, 44, 116, 56);
-  oval(c, 0, 42, 109, 54, '#2c2630', ink, 4);
-  oval(c, 0, 36, 110, 54, metal(c), ink, 3);
-  oval(c, 0, 36, 99, 49, burning ? '#ff581f' : '#2c2129', '#665362', 4);
+  shadow(c, 0, 44, 114, 54);
+  oval(c, 0, 42, 108, 52, '#3a343e', ink, 3.8);
+  oval(c, 0, 36, 108, 52, '#5a5360', ink, 3.2);
+  oval(c, -6, 33, 98, 46, '#706878');
+  oval(c, 0, 36, 95, 45, burning ? '#f05722' : '#2d242a', '#4a3d49', 3.4);
   for (let i = -3; i <= 3; i++) {
-    const y = 78 - i * i * 2.4;
-    if (burning) flame(c, i * 28, y, .58 + .19 * Math.sin(t * 16 + i * 4));
-    else box(c, i * 28 - 7, y, 14, 7, 3, '#8f7780', ink);
+    const y = 76 - i * i * 2.3;
+    if (burning) flame(c, i * 27, y, 0.56 + 0.18 * Math.sin(t * 16 + i * 4));
+    else box(c, i * 27 - 7, y, 14, 7, 3, '#7d7380', ink, 2);
   }
 }
 
+// 2D 平涂手绘蒸汽曲线
 function steam(c, t, boiling, burnt) {
   const count = boiling ? 6 : 3;
   for (let i = 0; i < count; i++) {
-    const phase = (t * (boiling ? 1.25 : .76) + i * .36) % 1;
-    const x = (i - (count - 1) / 2) * 25;
-    const sway = Math.sin(phase * 6 + i) * 19;
-    const y = -24 - phase * 89;
+    const phase = (t * (boiling ? 1.25 : 0.76) + i * 0.36) % 1;
+    const x = (i - (count - 1) / 2) * 24;
+    const sway = Math.sin(phase * 6 + i) * 18;
+    const y = -26 - phase * 86;
     c.save();
-    c.globalAlpha = Math.sin(phase * Math.PI) * .74;
-    const curve = [[x, y], [x + sway, y - 14, x - sway, y - 32, x + 4, y - 55]];
-    line(c, burnt ? '#25233177' : '#fff5d845', 19, ...curve);
-    line(c, burnt ? '#332b37' : '#fffff7', 6, ...curve);
+    c.globalAlpha = Math.sin(phase * Math.PI) * 0.78;
+    const curve = [[x, y], [x + sway, y - 14, x - sway, y - 32, x + 4, y - 54]];
+    line(c, burnt ? '#433b4699' : '#fff8e380', 17, ...curve);
+    line(c, burnt ? '#5c5261' : '#fffef5', 6, ...curve);
     c.restore();
   }
 }
 
+// 锅内平涂手绘汤面、米粉、堆叠配料、红油珠与沸腾气泡
 function filling(c, p, t, boiling, hot) {
   const wave = hot ? Math.sin(t * (boiling ? 16 : 7)) * (boiling ? 3.8 : 1.6) : 0;
   const chili = p.chiliSpoons;
-  oval(c, 0, 3 + wave, 101, 53, gradient(c, 0, -50, 0, 116,
-    chili ? '#9f2411' : '#aa4717', chili ? '#ff5620' : '#ffb52d', '#ffdb77'), '#ffcd72', 3);
+  // 平涂汤底 + 内圈浅亮区
+  oval(c, 0, 3 + wave, 100, 52, chili ? '#d9411e' : '#e08b28', '#ffcf70', 2.8);
+  oval(c, -8, -1 + wave, 82, 41, chili ? '#ec5d27' : '#f2ae3d');
   local(c, 0, wave);
-  for (let i = 0; i < 44; i++) {
+  for (let i = 0; i < 36; i++) {
     const a = i * 2.4;
-    const d = Math.sqrt(i / 44);
-    oval(c, Math.sin(a) * d * 95, Math.cos(a) * d * 48 + 4, 2 + i % 6, 2 + i % 4,
-      i % 3 ? '#ffec8e' : '#e86916', '#ffb435', 1);
+    const d = Math.sqrt(i / 36);
+    oval(c, Math.sin(a) * d * 90, Math.cos(a) * d * 44 + 4, 2.5 + (i % 5), 2 + (i % 3),
+      i % 3 ? '#ffe88e' : '#e66c22', '#f7b242', 1);
   }
-  if (p.stage !== 'broth') noodles(c, 0, 6, 172);
-  // Separate islands leave a visible edge of each ingredient after later additions.
-  const spots = [[-65, 1], [-38, -20], [0, -26], [39, -20], [68, 2]];
-  let base = 0, extra = 0;
+  if (p.stage !== 'broth') noodles(c, 0, 6, 170);
+  // 分区堆叠配料，保证每加一味锅内像素明显单调增加且各食材边缘可辨
+  const spots = [[-64, 1], [-36, -20], [0, -25], [38, -20], [66, 2]];
+  let base = 0;
+  let extra = 0;
   for (const id of p.added) {
-    const drop = id === p.lastAddedId && p.stage === 'seasoning' ? Math.min(1, p.flashTimer / .2) : 0;
-    if (drop) local(c, 0, -42 * drop * (2 - drop));
+    const drop = id === p.lastAddedId && p.stage === 'seasoning' ? Math.min(1, p.flashTimer / 0.2) : 0;
+    if (drop) local(c, 0, -40 * drop * (2 - drop));
     if (id === 'cong' || id === 'xiangcai') {
-      food(c, id, id === 'cong' ? -28 : 29, 39, 42);
+      food(c, id, id === 'cong' ? -27 : 28, 37, 42);
     } else if (INGREDIENT_MAP[id].group === 'extra') {
-      food(c, id, extra++ ? 31 : -19, 9, 61);
+      food(c, id, extra++ ? 31 : -19, 9, 60);
     } else {
       const pos = spots[base++];
       if (pos) food(c, id, pos[0], pos[1], 46);
@@ -75,151 +82,194 @@ function filling(c, p, t, boiling, hot) {
     if (drop) c.restore();
   }
   if (p.lastAddedId === 'chili' && p.flashTimer > 0 && p.stage === 'seasoning') {
-    const y = -p.flashTimer * 320;
+    const y = -p.flashTimer * 300;
     line(c, '#d7220d', 8, [17, y - 20], [15, y]);
-    line(c, '#ffbd40', 2, [15, y - 18], [14, y - 5]);
+    line(c, '#ffd15c', 2.5, [15, y - 18], [14, y - 5]);
   }
   for (let i = 0; i < chili * 12; i++) {
     const a = i * 2.4;
-    const x = Math.sin(a) * (71 + 16 * Math.cos(i));
-    const y = 7 + Math.cos(a) * (46 + 9 * Math.sin(i));
-    oval(c, x, y, 7 + i % 6, 4 + i % 5, '#e22c08eb', '#ff8a10', 1.7);
-    oval(c, x - 3, y - 2, 3, 1.6, '#ffcf57');
+    const x = Math.sin(a) * (69 + 15 * Math.cos(i));
+    const y = 7 + Math.cos(a) * (44 + 9 * Math.sin(i));
+    oval(c, x, y, 7 + (i % 5), 4 + (i % 4), '#d92814', '#f99528', 1.6);
+    oval(c, x - 2.5, y - 1.5, 2.8, 1.5, '#ffe078');
   }
   if (hot) {
-    for (let i = 0; i < (boiling ? 38 : 12); i++) {
-      const f = (t * (boiling ? 2.6 : 1.4) + i * .33) % 1;
-      const a = i * 2.4 + t * .54;
-      const r = 1 + f * (boiling ? 11 : 6);
-      const x = Math.cos(a) * (45 + i % 8 * 7);
-      const y = 9 + Math.sin(a) * (23 + i % 6 * 6) - f * 8;
-      oval(c, x, y, r, r * .83, '#ffda7755', '#fff6bb', 2.2);
-      oval(c, x - r * .32, y - r * .4, r * .33, r * .19, '#fff');
+    for (let i = 0; i < (boiling ? 36 : 12); i++) {
+      const f = (t * (boiling ? 2.6 : 1.4) + i * 0.33) % 1;
+      const a = i * 2.4 + t * 0.54;
+      const r = 1.5 + f * (boiling ? 11 : 6);
+      const x = Math.cos(a) * (44 + (i % 8) * 7);
+      const y = 8 + Math.sin(a) * (22 + (i % 6) * 6) - f * 8;
+      oval(c, x, y, r, r * 0.82, '#ffe89666', '#fff9d6', 2.2);
+      oval(c, x - r * 0.3, y - r * 0.36, r * 0.3, r * 0.18, '#ffffff');
     }
   }
-  if (p.stage === 'burnt') oval(c, 0, 0, 102, 56, '#311929cb');
+  if (p.stage === 'burnt') oval(c, 0, 0, 101, 54, '#2d1c24cc');
   c.restore();
 }
 
+// 2D 平涂手绘陶土锅盖（未购砂锅状态）
 function lid(c, font, p, canBuy, next) {
-  oval(c, 0, 0, 108, 62, '#38202c', '#c68058', 3);
-  oval(c, 0, -6, 103, 60, gradient(c, -64, -51, 69, 98, '#eea565', '#af5739', '#6e3331', '#43212d'), ink, 4);
-  oval(c, 0, -10, 93, 51, null, '#e98854', 3);
-  oval(c, 0, -15, 83, 44, null, '#763433', 3);
-  line(c, '#ffc982', 5, [-85, -28], [-80, -44, -53, -51]);
-  oval(c, 0, -32, 33, 16, '#5c2e29');
-  box(c, -20, -54, 40, 28, 10, glaze(c), ink);
-  oval(c, 0, -52, 25, 13, '#553036', ink, 3);
-  line(c, '#ffca91', 3, [-17, -54], [-9, -63, 10, -59]);
+  oval(c, 0, 1, 108, 61, '#4c2c28', '#b87049', 3);
+  // 平涂红陶色盖面 + 右下平涂暗部新月 + 左上手绘高光弧
+  oval(c, 0, -6, 103, 59, '#c96f43', ink, 3.8);
+  path(c, '#9a492c', null, 0,
+    [101, -6], [96, 36, 20, 56, -54, 42], [18, 34, 78, 12, 101, -6]);
+  oval(c, 0, -10, 91, 49, null, '#e89d65', 2.8);
+  oval(c, 0, -15, 80, 42, null, '#7f3926', 2.4);
+  line(c, '#ffd89e', 5, [-82, -26], [-74, -42, -46, -49]);
+  // 陶土盖钮
+  oval(c, 0, -32, 31, 15, '#6d3726');
+  box(c, -19, -52, 38, 26, 9, '#573632', ink, 3);
+  oval(c, 0, -50, 24, 12, '#6f473f', ink, 3);
+  line(c, '#e8b58a', 3, [-14, -52], [-6, -59, 9, -56]);
   if (!next) {
-    box(c, -10, -61, 20, 19, 9, null, gold, 3);
-    box(c, -15, -52, 30, 20, 5, '#dd9047', ink);
-    line(c, ink, 4, [0, -46], [0, -40]);
+    box(c, -10, -60, 20, 18, 8, null, gold, 3);
+    box(c, -15, -51, 30, 19, 5, '#e29843', ink, 2.4);
+    line(c, ink, 3.5, [0, -45], [0, -39]);
   }
-  if (canBuy) oval(c, 0, -7, 103, 59, null, gold, 5);
-  lettering(c, font, (next ? '+ ¥' : '¥') + POT_PRICES[p.id], 0, -2, 29, canBuy ? gold : '#fff1cb', '#622c27', 145);
+  if (canBuy) oval(c, 0, -7, 104, 60, null, gold, 5);
+  lettering(c, font, (next ? '+ ¥' : '¥') + POT_PRICES[p.id], 0, -1, 29, canBuy ? gold : '#fff4d2', '#5b271c', 145);
 }
 
-export function drawClaypot(c, font, r, p, { selected, animTime: t, canBuy, next, demo }) {
-  const d = r.diameter || r.w * .96;
+export function drawClaypot(c, font, r, p, { selected, animTime: t, canBuy, next, demo, guideHighlight }) {
+  const d = r.diameter || r.w * 0.96;
   const boiling = p.stage === 'boiling';
   const hot = boiling || p.stage === 'cooking';
   const bad = p.stage === 'spoiled' || p.stage === 'burnt';
-  local(c, r.x + r.w / 2, r.y + r.h * .445, d / 240, Math.min(d / 240, r.h / 185));
+  local(c, r.x + r.w / 2, r.y + r.h * 0.45, d / 240, Math.min(d / 240, r.h / 192));
   hob(c, hot, t);
-  // Dark clay over a turned terracotta foot, with a double rolled glaze lip.
-  oval(c, 0, 24, 112, 58, '#ac5330', ink, 4);
-  oval(c, 0, 13, 117, 65, glaze(c), ink, 4);
-  oval(c, 0, 1, 118, 68, glaze(c), selected ? '#ffdf55' : ink, 4);
+
+  // 2D 平涂手绘陶土砂锅：红陶底脚 + 暖深褐釉面锅身 + 赛璐璐暗面 + 双锅耳
+  oval(c, 0, 24, 111, 57, '#bf6436', ink, 3.8);
+  oval(c, 0, 13, 116, 64, '#563935', ink, 3.8);
+  // 锅身右侧平涂暗部
+  path(c, '#3c2526', null, 0,
+    [114, 11], [108, 62, 16, 80, -45, 67], [30, 58, 92, 34, 114, 11]);
+  // 保持外沿椭圆 rx=118, ry=68（方便视觉尺寸验收精确采样）
+  oval(c, 0, 1, 118, 68, '#5f403a', selected ? '#ffdf55' : ink, 4);
+
+  // 厚陶土双耳（平涂+手绘暗缝+高光线）
   for (const s of [-1, 1]) {
     local(c, 0, 0, s, 1);
-    path(c, glaze(c), ink, 3, [77, -36], [112, -71, 136, -49, 113, -14], [99, -3]);
-    line(c, '#c88c69', 4, [90, -43], [117, -64, 117, -38]);
-    line(c, '#341a20', 7, [98, -37], [114, -49, 109, -30]);
+    path(c, '#634139', ink, 3.4, [77, -36], [112, -70, 135, -48, 112, -14], [99, -3]);
+    line(c, '#d79e74', 4, [90, -42], [115, -62, 116, -38]);
+    line(c, '#341d1d', 6, [98, -36], [113, -47, 108, -29]);
     c.restore();
   }
-  oval(c, 0, -4, 115, 67, gradient(c, -102, -49, 163, 103, '#a97258', '#613c43', '#342635', '#976048'), '#271929', 3);
-  oval(c, 0, -4, 104, 59, gradient(c, 0, -60, 0, 116, '#140f1c', '#292131', '#59404b'), '#d09365', 2.5);
-  oval(c, 0, 17, 89, 38, gradient(c, 0, -20, 0, 80, '#412f3a', '#241b27'), '#5c4147', 2);
-  line(c, '#856365', 3, [-91, 7], [-82, -14, -65, -24]);
+
+  // 厚卷锅沿 + 锅内深陶底（平涂色块，无 3D 渲染渐变）
+  oval(c, 0, -4, 114, 66, '#7a5244', '#2e1b1d', 3);
+  oval(c, -6, -6, 109, 62, '#8b5f4d');
+  oval(c, 0, -4, 104, 59, '#2b2026', '#d69d6d', 2.8);
+  oval(c, 0, 16, 88, 37, '#3d2d34', '#5b4347', 2);
+  line(c, '#9a7369', 3, [-88, 7], [-79, -13, -63, -23]);
+
   if (p.stage !== 'empty') filling(c, p, t, boiling, hot);
-  // Paint the inside of the front wall over the food. The bridge lacks clip().
-  path(c, glaze(c), null, 0, [-109, 0], [-109, 79, 109, 79, 109, 0],
-    [113, 94, -113, 94, -109, 0]);
-  oval(c, 0, -4, 105, 60, null, '#a47454', 3);
-  line(c, '#ffdfae', 4, [-106, -20], [-91, -53, -41, -62]);
-  line(c, '#fff6c9', 4, [-28, -65], [-14, -66]);
-  line(c, '#e6ab7b', 3, [65, 46], [94, 34, 103, 20]);
+
+  // 前锅沿遮挡溢出食材（保持无 clip() 兼容）
+  path(c, '#563935', null, 0, [-109, 0], [-109, 78, 109, 78, 109, 0],
+    [113, 92, -113, 92, -109, 0]);
+  oval(c, 0, -4, 105, 60, null, '#b8825a', 3.2);
+  // 左上手绘暖光笔触
+  line(c, '#ffe3b5', 4.5, [-104, -20], [-89, -52, -40, -60]);
+  line(c, '#fff6d1', 4, [-26, -63], [-12, -64]);
+  line(c, '#e6b180', 3, [64, 45], [93, 33, 102, 19]);
+
   if (!p.unlocked) lid(c, font, p, canBuy, next);
-  if (selected || boiling || bad) {
-    oval(c, 0, -3, 118, 70, null, bad ? '#ff482b' : boiling ? '#80ffb2' : '#ffdf53', 4);
-    if (!demo) path(c, gold, '#9e4c16', 2, [-14, -81], [14, -81], [0, -63]);
+
+  if (selected || boiling || bad || guideHighlight) {
+    const pulse = guideHighlight ? 5.2 : 4.2;
+    const ringColor = bad ? '#ff482b' : boiling ? '#56f09f' : '#ffde4d';
+    oval(c, 0, -3, 120, 72, null, ringColor, pulse);
+    if (!demo && (selected || guideHighlight)) {
+      path(c, gold, '#8f3f14', 2.4, [-14, -84], [14, -84], [0, -65]);
+    }
   }
+
   if (!demo) {
     let label = (p.id + 1) + ' 号锅';
     if (!p.unlocked) label = next ? '买新砂锅' : (p.id + 1) + ' 号锅';
     if (p.stage === 'cooking') label = '开煮 ' + (p.cookDuration - p.cookTimer).toFixed(1) + 's';
     if (boiling) label = '出锅 ' + p.boilTimer.toFixed(1) + 's';
     if (bad) label = p.stage === 'burnt' ? '糊锅' : '做错了·丢垃圾桶';
-    const w = label.length > 5 ? 156 : 90;
-    box(c, -w / 2, 55, w, 31, 14, bad ? '#bb262b' : boiling ? '#10835a' : selected ? '#ffcd42' : '#462530',
-      selected || boiling ? '#fff6a4' : '#c68551', 2);
-    drawText(c, font, label, 0, 71, 21, selected && !boiling && !bad ? ink : '#fff6ce', 'center', w - 9);
+    const w = label.length > 5 ? 162 : 98;
+    box(c, -w / 2, 56, w, 33, 14,
+      bad ? '#c22b2b' : boiling ? '#168c5e' : selected ? '#ffd242' : '#522c2a',
+      selected || boiling ? '#fff8b5' : '#d29158', 2.6);
+    drawText(c, font, label, 0, 73, 22, selected && !boiling && !bad ? ink : '#fff8d6', 'center', w - 10);
   }
   if (hot || p.stage === 'burnt') steam(c, t, boiling, !hot);
   c.restore();
 }
 
+// 2D 平涂手绘搪瓷大汤桶（奶白+红陶腰线+木柄大汤勺，零金属反射）
 function stockpot(c) {
-  for (const s of [-1, 1]) box(c, s * 59 - 16, -22, 32, 20, 9, metal(c), ink, 3);
-  oval(c, 0, 19, 65, 33, metal(c), ink, 3);
-  box(c, -65, -24, 130, 47, 5, metal(c));
-  for (const x of [-65, 65]) line(c, ink, 3, [x, -21], [x, 20]);
-  oval(c, 0, -20, 66, 34, '#51566c', '#352635', 6);
-  oval(c, 0, -20, 66, 34, null, '#f0ffff', 3);
-  oval(c, 0, -15, 60, 27, '#ffac2f', '#b15e27', 3);
-  for (let i = 0; i < 19; i++) {
-    oval(c, 48 * Math.cos(i * 6.7), -15 + 19 * Math.sin(i * 3), 4, 2, i % 2 ? '#ffdb67' : '#e27323');
+  for (const s of [-1, 1]) box(c, s * 58 - 15, -22, 30, 19, 8, '#c76840', ink, 3);
+  oval(c, 0, 19, 64, 32, '#d5c7ae', ink, 3.2);
+  box(c, -64, -24, 128, 46, 5, '#efe4cd', ink, 3.2);
+  // 右侧平涂暗面 + 红陶装饰条
+  box(c, 18, -22, 44, 42, 3, '#d7c8ae');
+  box(c, -62, -2, 124, 12, 2, '#c85838');
+  oval(c, 0, -20, 65, 33, '#8f4733', ink, 3.5);
+  oval(c, 0, -20, 62, 30, '#fff7e4', '#c85838', 2.4);
+  oval(c, 0, -15, 58, 26, '#eb9f2e', '#9c5220', 2.6);
+  for (let i = 0; i < 16; i++) {
+    oval(c, 44 * Math.cos(i * 6.7), -15 + 17 * Math.sin(i * 3), 4, 2, i % 2 ? '#ffe078' : '#d96920');
   }
-  oval(c, 14, -15, 25, 15, '#7a8298', ink);
-  oval(c, 14, -19, 26, 14, '#fff6da', '#394057');
-  oval(c, 14, -18, 23, 11, '#ffcd60', '#8691a2');
-  line(c, ink, 11, [33, -23], [66, -67]);
-  line(c, '#eaf5fa', 6, [33, -23], [66, -67]);
-  line(c, '#9a4329', 9, [53, -49], [66, -67]);
+  // 手绘木勺
+  oval(c, 13, -15, 24, 14, '#c78c49', ink, 2.4);
+  oval(c, 13, -18, 21, 11, '#f4c579', '#8f5224', 2);
+  oval(c, 13, -17, 17, 8, '#ffcf5e');
+  line(c, ink, 11, [32, -22], [64, -64]);
+  line(c, '#d78c47', 6.5, [32, -22], [64, -64]);
+  line(c, '#f6d28e', 2.5, [34, -25], [60, -59]);
 }
 
+// 2D 平涂手绘竹编米粉篓
 function basket(c) {
-  oval(c, 0, 17, 68, 38, '#c17630', ink, 3);
-  box(c, -68, -14, 136, 34, 4, gradient(c, -65, 0, 130, 0, '#bf6b27', '#ffce70', '#bc672a'));
-  for (let x = -65; x < 66; x += 10) line(c, '#86401c', 2, [x, -12], [x, 21]);
-  oval(c, 0, -12, 69, 38, '#8f4930', '#613021', 4);
-  oval(c, 0, -12, 66, 35, null, '#ffce71', 5);
-  for (const [x, y] of [[-22, -21], [20, -23], [0, -4]]) noodles(c, x, y, 83);
-  line(c, '#7f391b', 7, [-63, 17], [0, 62, 63, 17]);
-  line(c, '#ffdc83', 3, [-63, 16], [0, 61, 63, 16]);
+  oval(c, 0, 17, 67, 36, '#be7a34', ink, 3.2);
+  box(c, -67, -14, 134, 33, 5, '#e2a34c', ink, 3);
+  box(c, 14, -12, 51, 29, 3, '#c78334');
+  for (let x = -56; x < 62; x += 12) line(c, '#8d4c1f', 2.2, [x, -12], [x, 19]);
+  line(c, '#8d4c1f', 2.2, [-65, 2], [65, 2]);
+  oval(c, 0, -12, 68, 36, '#96542d', ink, 3.4);
+  oval(c, 0, -12, 63, 33, '#b87039', '#f7cf78', 4);
+  for (const [x, y] of [[-21, -20], [20, -21], [0, -4]]) noodles(c, x, y, 82);
+  line(c, '#7e411d', 6.5, [-61, 17], [0, 59, 61, 17]);
+  line(c, '#f7d47c', 3, [-61, 16], [0, 58, 61, 16]);
 }
 
+// 2D 平涂手绘哑光垃圾桶（莫兰迪灰蓝平涂+深色阴影条，无铬金属反光）
 function bin(c) {
-  path(c, metal(c), ink, 3, [-48, -28], [-39, 35], [0, 59, 39, 35], [48, -28]);
-  for (let i = -3; i <= 3; i++) {
-    line(c, '#5f6c81', 5, [i * 12, -13], [i * 10, 27]);
-    line(c, '#cfe5eb', 2, [i * 12 + 2, -12], [i * 10 + 2, 26]);
+  path(c, '#738796', ink, 3.2, [-46, -26], [-38, 34], [0, 56, 38, 34], [46, -26]);
+  path(c, '#566877', null, 0, [10, -24], [8, 42], [35, 33], [44, -24]);
+  for (let i = -2; i <= 2; i++) {
+    line(c, '#475766', 4, [i * 15, -12], [i * 12, 26]);
+    line(c, '#a5bac6', 2, [i * 15 + 3, -11], [i * 12 + 3, 25]);
   }
-  oval(c, 0, -24, 51, 21, '#303042', ink, 5);
-  oval(c, 0, -25, 51, 21, null, '#d2e4e9', 3);
-  local(c, -7, -43, 1, 1, -.22);
-  oval(c, 0, 0, 53, 16, metal(c), ink, 3);
-  box(c, -13, -15, 26, 12, 5, '#8392a0', ink, 3);
+  oval(c, 0, -24, 49, 19, '#39424e', ink, 3.4);
+  oval(c, 0, -25, 45, 16, null, '#a9bdc8', 2.4);
+  local(c, -7, -42, 1, 1, -0.2);
+  oval(c, 0, 0, 51, 15, '#8ca0ae', ink, 3);
+  oval(c, -8, -2, 34, 8, '#b2c6d1');
+  box(c, -12, -14, 24, 11, 5, '#607382', ink, 2.8);
   c.restore();
 }
 
-export function vessel(c, font, r, p, tutorial) {
+export function vessel(c, font, r, p, tutorial, guideHighlight = false, animTime = 0) {
   const trash = r.id === 'trash';
-  const scale = Math.min(r.w / (trash ? 120 : 160), r.h / 146);
-  local(c, r.x + r.w / 2, r.y + r.h * .49, scale, Math.min(scale * 1.2, r.h / 145));
-  shadow(c, 0, 28, trash ? 50 : 74, 28);
-  const boiling = p.stage === 'boiling';
+  const scale = Math.min(r.w / 158, r.h / 152);
+  local(c, r.x + r.w / 2, r.y + r.h * 0.48, scale, Math.min(scale * 1.12, r.h / 148));
+  // 2D 平涂木托垫板（5 个前沿厨具尺寸统一齐整，稳稳落在主厨木台上）
+  box(c, -74, -64, 148, 130, 18,
+    guideHighlight ? '#fff0a8' : '#b76c3a',
+    guideHighlight ? '#f59f00' : '#6c3420',
+    guideHighlight ? 4.5 : 2.8);
+  box(c, -68, -58, 136, 118, 14, guideHighlight ? '#ffe17d' : '#cc8148');
+
+  shadow(c, 0, 28, trash ? 52 : 66, 25);
+  const boiling = p && p.stage === 'boiling';
   let label;
   switch (r.id) {
     case 'water':
@@ -231,26 +281,35 @@ export function vessel(c, font, r, p, tutorial) {
       label = '加米粉';
       break;
     case 'cook':
-      local(c, 0, -21, .66, .73);
+      local(c, 0, -20, 0.64, 0.7);
       hob(c, false, 0);
-      oval(c, 0, 34, 66, 39, '#181c2e', '#9aa8bc', 5);
-      oval(c, 0, 34, 48, 29, '#442837', '#ff9c31', 7);
-      flame(c, 0, 15, 2.12);
+      oval(c, 0, 34, 62, 36, '#362d38', '#897f90', 4);
+      oval(c, 0, 34, 46, 26, '#57322e', '#f59532', 5.5);
+      flame(c, 0, 15, 2.05);
       c.restore();
       label = boiling ? '趁热交付' : '开火煮';
       break;
     case 'bowl':
-      for (let i = 0; i < 3; i++) porcelain(c, 0, 8 - 17 * i, 132, '#297a99');
+      for (let i = 0; i < 3; i++) porcelain(c, 0, 9 - 16 * i, 128, '#2b7796');
       label = '出餐碗';
       break;
     case 'trash':
+      local(c, 0, 0, 1.14, 1.14);
       bin(c);
+      c.restore();
       label = '垃圾桶';
-      lettering(c, font, p.stage === 'burnt' ? '清理' : '-¥' + TRASH_LOSS, 0, 9, 21, ink, '#ebf6fa', 80);
+      lettering(c, font, p && p.stage === 'burnt' ? '清理' : '-¥' + TRASH_LOSS, 0, 9, 22, ink, '#f4f8fa', 84);
       break;
   }
-  const ready = (boiling && r.id === 'bowl') || (trash && p.stage === 'spoiled') ||
-    (tutorial && ((p.stage === 'empty' && r.id === 'water') || (p.stage === 'broth' && r.id === 'noodles')));
-  lettering(c, font, label, 0, 52, Math.max(25, 20 / scale), ready ? '#ffef70' : '#fff5d3', ready ? '#a32a18' : '#572921', 141);
+  const ready = guideHighlight || (boiling && (r.id === 'bowl' || r.id === 'cook')) ||
+    (trash && p && p.stage === 'spoiled') ||
+    (tutorial && p && ((p.stage === 'empty' && r.id === 'water') || (p.stage === 'broth' && r.id === 'noodles')));
+  lettering(c, font, label, 0, 50, Math.max(24, 20 / scale),
+    ready ? '#fff380' : '#fff8df', ready ? '#9e2616' : '#53251d', 142);
+
+  if (guideHighlight) {
+    box(c, -44, -86, 88, 28, 12, '#ffcf33', '#8a2b10', 3);
+    drawText(c, font, '点这里', 0, -72, 19, '#5e1d0b', 'center', 80);
+  }
   c.restore();
 }

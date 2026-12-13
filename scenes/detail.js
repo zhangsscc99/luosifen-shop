@@ -1,7 +1,7 @@
 // 详情页场景（独立文件，按需加载；遵守 container.md 详情页规范）：
-//   - 2~6 口砂锅经营主循环：顾客随机排队、耐心条、加汤→加粉→配料区按序加料→开火煮→沸腾黄金窗口交付
-//   - 底部固定配料区（必配底料 / 点单加菜 / 佐料与辣油），忌口项红叉警示，误加/辣度错只能丢垃圾桶扣损失
-//   - 每关结束在画布内渲染营业金币结算面板（收入/损失/净赚/完成单数/准确率），支持买锅并进下一关
+//   - 2D 平涂手绘主厨作业台：顶部顾客 Q 版立绘排队 + 竖长订单卡、上方实木配料台、中段 6 口砂锅横向一排（可横滑/翻页）、前沿核心厨具栏
+//   - 点料自动派锅：直接点加汤水/加米粉/配料/辣椒油/开火煮，自动派往最匹配的砂锅并切到可视区；保留先点锅再点料兜底
+//   - 第 1 关教学关分步高亮引导 + 无失败惩罚；第 3 关起正式关零提示 + 经营失败必须重闯本关
 //   - 全部控件位于 app.box 安全区内，命中区 ≥ 88×88 且互不重叠，无业务弹窗/Toast
 
 import {
@@ -18,7 +18,7 @@ import {
   lettering,
 } from '../renderer.js';
 import { drawClaypot, vessel } from '../cookware.js';
-import { storefront, worktop, hud, rail } from '../shop.js';
+import { storefront, worktop, hud, rail, potPager } from '../shop.js';
 import { queue } from '../patrons.js';
 
 let loadedLevels = null;
@@ -40,16 +40,39 @@ export function createScene() {
   let animTime = 0;
   let paused = false;
   let offset = null;
+  let potOffset = 0;
   let drag = null;
   let cachedBox = null;
+  let cachedKey = '';
   let cachedLayout = null;
 
   function getLayout() {
     if (!app || !app.box) return null;
-    if (cachedBox === app.box && cachedLayout) return cachedLayout;
+    const k = app.store.kitchen;
+    const visibleIds = k.getVisibleIngredients();
+    const key = visibleIds.join(',') + '|' + String(offset) + '|' + String(potOffset);
+    if (cachedBox === app.box && cachedKey === key && cachedLayout) return cachedLayout;
     cachedBox = app.box;
-    cachedLayout = detailLayout(app.box, offset);
+    cachedKey = key;
+    cachedLayout = detailLayout(app.box, {
+      ingOffset: offset,
+      potOffset,
+      ingredientIds: visibleIds,
+    });
+    potOffset = cachedLayout.potOffset;
     return cachedLayout;
+  }
+
+  function ensurePotVisible(potId) {
+    const b = getLayout();
+    if (!b || !Number.isInteger(potId)) return;
+    if (potId < potOffset) {
+      potOffset = Math.max(0, potId);
+      cachedLayout = null;
+    } else if (potId >= potOffset + b.visiblePotCount) {
+      potOffset = Math.min(b.maxPotOffset, potId - b.visiblePotCount + 1);
+      cachedLayout = null;
+    }
   }
 
   function handleTap(p) {
@@ -65,6 +88,8 @@ export function createScene() {
         if (inside(p, b.settlement.retryLevelBtn)) {
           const res = k.retryLevel();
           if (res.ok) {
+            potOffset = 0;
+            cachedLayout = null;
             app.vibrate();
           }
           app.invalidate();
@@ -83,6 +108,9 @@ export function createScene() {
       if (inside(p, b.settlement.nextLevelBtn)) {
         const res = k.startNextLevel();
         if (res.ok) {
+          potOffset = 0;
+          offset = null;
+          cachedLayout = null;
           app.store.saveProgress();
           app.vibrate();
         }
@@ -98,10 +126,46 @@ export function createScene() {
       return;
     }
     if (paused) return;
-    if (inside(p, b.rack)) {
-      offset = b.compact ? (b.offset === b.maxOffset ? 0 : Math.min(b.maxOffset, b.offset + b.ingredients.length))
-        : offset === null ? 0 : null;
+
+    if (b.rack && inside(p, b.rack)) {
+      offset = b.compact
+        ? (b.offset === b.maxOffset ? 0 : Math.min(b.maxOffset, b.offset + b.ingredients.length))
+        : (offset === null ? 0 : null);
       cachedLayout = null;
+      app.invalidate();
+      return;
+    }
+
+    // 0. 6 口砂锅横向翻页与总览条点选
+    if (b.potPrev && inside(p, b.potPrev)) {
+      if (potOffset > 0) {
+        potOffset -= 1;
+        cachedLayout = null;
+        app.vibrate();
+        app.invalidate();
+      }
+      return;
+    }
+    if (b.potNext && inside(p, b.potNext)) {
+      if (potOffset < b.maxPotOffset) {
+        potOffset += 1;
+        cachedLayout = null;
+        app.vibrate();
+        app.invalidate();
+      }
+      return;
+    }
+    if (b.potMiniBar && inside(p, b.potMiniBar)) {
+      const ratio = Math.max(0, Math.min(0.9999, (p.x - b.potMiniBar.x) / b.potMiniBar.w));
+      const slotId = Math.floor(ratio * MAX_POTS);
+      if (st.pots[slotId]?.unlocked) {
+        k.selectPot(slotId);
+      }
+      if (b.maxPotOffset > 0) {
+        potOffset = Math.max(0, Math.min(b.maxPotOffset, slotId - Math.floor(b.visiblePotCount / 2)));
+        cachedLayout = null;
+      }
+      app.vibrate();
       app.invalidate();
       return;
     }
@@ -119,11 +183,11 @@ export function createScene() {
           app.vibrate();
         }
       } else {
-        // 如果其他口锅正沸腾且匹配这位顾客，也可直接交付！
         const readyPot = st.pots.find((pt) => pt.unlocked && pt.stage === 'boiling' && matchesOrder(pt, customer.order));
         if (readyPot) {
           const res = k.servePot(readyPot.id, customer.id);
           if (res.ok) {
+            ensurePotVisible(readyPot.id);
             app.store.saveProgress();
             app.vibrate();
           }
@@ -135,13 +199,14 @@ export function createScene() {
       return;
     }
 
-    // 2. 6 口砂锅灶台点击：未解锁 -> 尝试买锅；沸腾 -> 选中或直接交付；糊锅 -> 立即清理；其余 -> 选中锅
+    // 2. 横向砂锅灶台点击：未解锁 -> 尝试买锅；沸腾 -> 选中或直接交付；糊锅 -> 立即清理；其余 -> 选中锅（精确兜底）
     for (const potRect of b.pots) {
       if (!inside(p, potRect)) continue;
       const pot = st.pots[potRect.id];
       if (!pot.unlocked) {
         const res = k.buyPot();
         if (res.ok) {
+          ensurePotVisible(res.potIndex);
           app.store.saveProgress();
           app.vibrate();
         }
@@ -161,22 +226,29 @@ export function createScene() {
       return;
     }
 
-    // 3. 砂锅操作与垃圾桶快捷栏
+    // 3. 前沿厨具操作栏（全部走自动派锅，不要求先点锅）
     if (inside(p, b.actions.water)) {
       const res = k.addWater();
-      if (res.ok) app.vibrate();
+      if (res.ok) {
+        ensurePotVisible(res.potId);
+        app.vibrate();
+      }
       app.invalidate();
       return;
     }
     if (inside(p, b.actions.noodles)) {
       const res = k.addNoodles();
-      if (res.ok) app.vibrate();
+      if (res.ok) {
+        ensurePotVisible(res.potId);
+        app.vibrate();
+      }
       app.invalidate();
       return;
     }
     if (inside(p, b.actions.bowl)) {
-      const res = k.servePot(st.selectedPotId);
+      const res = k.servePot();
       if (res.ok) {
+        ensurePotVisible(st.selectedPotId);
         app.store.saveProgress();
         app.vibrate();
       }
@@ -193,7 +265,23 @@ export function createScene() {
         }
       } else {
         const res = k.startCook();
-        if (res.ok || res.spoiled) app.vibrate();
+        if (res.ok) {
+          ensurePotVisible(res.potId);
+          app.vibrate();
+        } else if (res.spoiled) {
+          ensurePotVisible(st.selectedPotId);
+          app.vibrate();
+        } else {
+          const boilingPot = st.pots.find((pt) => pt.unlocked && pt.stage === 'boiling');
+          if (boilingPot) {
+            const served = k.servePot(boilingPot.id);
+            if (served.ok) {
+              ensurePotVisible(boilingPot.id);
+              app.store.saveProgress();
+              app.vibrate();
+            }
+          }
+        }
       }
       app.invalidate();
       return;
@@ -201,6 +289,7 @@ export function createScene() {
     if (inside(p, b.actions.trash)) {
       const res = k.trashPot();
       if (res.ok) {
+        ensurePotVisible(st.selectedPotId);
         app.store.saveProgress();
         app.vibrate();
       }
@@ -208,12 +297,13 @@ export function createScene() {
       return;
     }
 
-    // 4. 底部配料区（未解锁碟子点按用金币永久解锁；已解锁碟子点按立即加料）
+    // 4. 砂锅上方的配料台（锁定碟点按用金币永久解锁；已解锁碟点按自动派锅加料）
     for (const ingRect of b.ingredients) {
       if (!inside(p, ingRect)) continue;
       if (!k.isIngredientUnlocked(ingRect.id)) {
         const res = k.unlockIngredient(ingRect.id);
         if (res.ok) {
+          cachedLayout = null;
           app.store.saveProgress();
           app.vibrate();
         } else if (res.blocked) {
@@ -223,7 +313,12 @@ export function createScene() {
         return;
       }
       const res = k.addIngredient(ingRect.id);
-      if (res.ok || res.spoiled || res.blocked) app.vibrate();
+      if (res.ok || res.spoiled) {
+        ensurePotVisible(res.potId ?? st.selectedPotId);
+        app.vibrate();
+      } else if (res.blocked) {
+        app.vibrate();
+      }
       app.invalidate();
       return;
     }
@@ -235,12 +330,12 @@ export function createScene() {
     const card = b.settlement.card;
     const isFail = Boolean(s.failed);
 
-    // 卡片背景（画布内完整结算界面，非 DOM 弹窗）
-    ctx.fillStyle = isFail ? '#fff6f6' : '#fffaf0';
+    // 2D 平涂木框账本结算卡（画布内完整结算界面，非 DOM 弹窗）
+    ctx.fillStyle = isFail ? '#fff5f4' : '#fff9ec';
     roundRect(ctx, card.x, card.y, card.w, card.h, 24);
     ctx.fill();
-    ctx.strokeStyle = isFail ? '#d62828' : '#d98a1c';
-    ctx.lineWidth = 4;
+    ctx.strokeStyle = isFail ? '#c92a2a' : '#b86a28';
+    ctx.lineWidth = 4.5;
     ctx.stroke();
 
     const cx = card.x + card.w / 2;
@@ -264,7 +359,6 @@ export function createScene() {
     }
     drawText(ctx, font, subTitle, cx, card.y + 96, 20, isFail ? '#c02020' : THEME.inkSoft, 'center', card.w - 40);
 
-    // 账本明细区
     const ledgerX = card.x + 28;
     const ledgerY = card.y + 124;
     const ledgerW = card.w - 56;
@@ -296,7 +390,6 @@ export function createScene() {
     const calloutY = ledgerY + rows.length * rowH + 10;
 
     if (isFail) {
-      // 经营失败说明卡
       ctx.fillStyle = '#fde2e2';
       roundRect(ctx, ledgerX, calloutY, ledgerW, calloutH, 14);
       ctx.fill();
@@ -316,7 +409,6 @@ export function createScene() {
         ledgerW - 24
       );
 
-      // 唯一按钮：重闯本关
       const rb = b.settlement.retryLevelBtn;
       ctx.fillStyle = '#d62828';
       roundRect(ctx, rb.x, rb.y, rb.w, rb.h, 18);
@@ -340,7 +432,6 @@ export function createScene() {
     }
 
     if (s.tutorialJustEnded) {
-      // 教学关结束过渡说明卡
       ctx.fillStyle = '#fff1d6';
       roundRect(ctx, ledgerX, calloutY, ledgerW, calloutH, 14);
       ctx.fill();
@@ -351,7 +442,6 @@ export function createScene() {
       drawText(ctx, font, '后面没有提示了，靠你自己看订单', cx, calloutY + 66, 20, '#8f340c', 'center', ledgerW - 24);
     }
 
-    // 买锅按钮（仅通关结算可用）
     const bp = b.settlement.buyPotBtn;
     const price = s.nextPotPrice;
     const canBuy = price !== null && s.coins >= price;
@@ -368,7 +458,6 @@ export function createScene() {
     drawText(ctx, font, buyTitle, bp.x + bp.w / 2, bp.y + bp.h * 0.38, 24, canBuy ? '#fff' : '#6f6458', 'center', bp.w - 16);
     drawText(ctx, font, buySub, bp.x + bp.w / 2, bp.y + bp.h * 0.72, 18, canBuy ? '#fff5da' : '#85796c', 'center', bp.w - 16);
 
-    // 下一关按钮
     const nb = b.settlement.nextLevelBtn;
     ctx.fillStyle = '#1f9d55';
     roundRect(ctx, nb.x, nb.y, nb.w, nb.h, 18);
@@ -384,12 +473,14 @@ export function createScene() {
       app = hostApp;
       cachedBox = null;
       cachedLayout = null;
+      cachedKey = '';
       if (loadedLevels) app.store.kitchen.setLevels(loadedLevels);
     },
 
     unmount() {
       cachedBox = null;
       cachedLayout = null;
+      cachedKey = '';
       app = null;
     },
 
@@ -401,6 +492,12 @@ export function createScene() {
       drag = null;
       offset = null;
       cachedBox = null;
+      cachedLayout = null;
+      cachedKey = '';
+    },
+
+    setPotOffset(next) {
+      potOffset = Math.max(0, Math.min(MAX_POTS - 1, Number(next) || 0));
       cachedLayout = null;
     },
 
@@ -419,22 +516,41 @@ export function createScene() {
     onPointer(type, p) {
       if (!app || !app.box) return;
       const b = getLayout();
+      if (!b) return;
       if (type === 'pointerdown') {
         drag = null;
-        if (!paused && b.offset !== null && app.store.kitchen.state.phase === 'playing'
-            && inside(p, b.trayRect) && !inside(p, b.rack) && !inside(p, b.actions.trash)) {
-          drag = { start: p, offset: b.offset, moved: false };
-        } else handleTap(p);
+        if (!paused && app.store.kitchen.state.phase === 'playing') {
+          if (b.maxPotOffset > 0 && inside(p, b.stoveRect)) {
+            drag = { kind: 'pot', start: p, offset: potOffset, moved: false };
+            return;
+          }
+          if (b.offset !== null && inside(p, b.trayRect) && (!b.rack || !inside(p, b.rack))) {
+            drag = { kind: 'ing', start: p, offset: b.offset, moved: false };
+            return;
+          }
+        }
+        handleTap(p);
       } else if (drag && type === 'pointercancel') {
         drag = null;
       } else if (drag) {
         const dx = drag.start.x - p.x;
-        if (Math.abs(dx) > 16 || Math.abs(drag.start.y - p.y) > 16) drag.moved = true;
-        const step = Math.round(dx / (b.ingredients[0].w * .72));
-        offset = Math.max(0, Math.min(b.maxOffset, drag.offset + step));
-        if (offset !== b.offset) {
-          cachedLayout = null;
-          app.invalidate();
+        if (Math.abs(dx) > 18 || Math.abs(drag.start.y - p.y) > 18) drag.moved = true;
+        if (drag.kind === 'pot') {
+          const stepW = Math.max(120, (b.pots[0]?.w || 200) * 0.65);
+          const nextPotOffset = Math.max(0, Math.min(b.maxPotOffset, drag.offset + Math.round(dx / stepW)));
+          if (nextPotOffset !== potOffset) {
+            potOffset = nextPotOffset;
+            cachedLayout = null;
+            app.invalidate();
+          }
+        } else if (drag.kind === 'ing') {
+          const stepW = Math.max(80, (b.ingredients[0]?.w || 110) * 0.72);
+          const nextIngOffset = Math.max(0, Math.min(b.maxOffset, drag.offset + Math.round(dx / stepW)));
+          if (nextIngOffset !== offset) {
+            offset = nextIngOffset;
+            cachedLayout = null;
+            app.invalidate();
+          }
         }
         if (type === 'pointerup') {
           if (!drag.moved) handleTap(drag.start);
@@ -455,39 +571,56 @@ export function createScene() {
 
       app.applyDesignTransform(ctx);
 
-      const counter = b.pots[0].y - 6;
-      storefront(ctx, b.hud.y, counter);
+      const counter = b.worktopTop - 6;
+      storefront(ctx, b.hud.y, counter, Math.max(720, b.box.right + 16));
       if (st.phase !== 'settlement') queue(ctx, font, b, st);
-      worktop(ctx, counter, b.tipBar.y, b.box.bottom);
+      worktop(ctx, counter, st.phase === 'settlement' ? b.box.bottom : b.stoveRect, b.box.bottom);
       hud(ctx, font, b, st, paused);
       if (st.phase === 'settlement') {
         renderSettlement(ctx, font, b, st);
         return;
       }
 
+      const guide = paused ? null : k.getTutorialGuide();
+      rail(ctx, font, b, k, paused, guide, animTime);
+      potPager(ctx, font, b, k, animTime);
+
       const price = k.nextPotPrice();
       for (const r of b.pots) {
+        const isPotGuide = Boolean(
+          guide && (
+            (guide.targetType === 'pot' && guide.targetId === r.id) ||
+            (guide.step === 'serve' && guide.potId === r.id)
+          )
+        );
         drawClaypot(ctx, font, r, st.pots[r.id], {
           selected: r.id === st.selectedPotId,
           animTime,
           next: r.id === st.potsUnlocked,
           canBuy: r.id === st.potsUnlocked && st.coins >= price,
+          guideHighlight: isPotGuide,
         });
       }
-      rail(ctx, font, b, k, paused);
-      for (const r of Object.values(b.actions)) vessel(ctx, font, r, st.pots[st.selectedPotId], st.isTutorial);
 
-      // Keep rapid taps from building a stack of labels over the food.
+      const curPot = st.pots[st.selectedPotId];
+      for (const r of Object.values(b.actions)) {
+        const isActionGuide = Boolean(guide && guide.targetType === 'action' && guide.targetId === r.id);
+        vessel(ctx, font, r, curPot, st.isTutorial, isActionGuide, animTime);
+      }
+
+      // 飘字反馈（按锅 id 定位到当前可见横排砂锅上，避免越界）
       const seen = new Set();
       for (let i = st.popups.length - 1; i >= 0; i--) {
         const pop = st.popups[i];
         if (seen.has(pop.potId)) continue;
         seen.add(pop.potId);
-        const r = b.pots[pop.potId];
+        const r = b.pots.find((item) => item.id === pop.potId);
+        const px = r ? r.x + r.w / 2 : b.stoveRect.x + b.stoveRect.w / 2;
+        const py = r ? r.y + r.h * 0.28 : b.stoveRect.y + b.stoveRect.h * 0.25;
+        const maxW = r ? r.w - 10 : b.stoveRect.w - 40;
         ctx.save();
         ctx.globalAlpha = Math.max(0, 1 - pop.t / 1.1);
-        lettering(ctx, font, pop.text, r.x + r.w / 2, r.y + r.h * .32 - pop.t * 35,
-          25, '#fff6ab', '#822716', r.w - 10);
+        lettering(ctx, font, pop.text, px, py - pop.t * 35, 25, '#fff6ab', '#822716', maxW);
         ctx.restore();
       }
     },

@@ -329,6 +329,12 @@ if (browserDetail && Number.isInteger(devCoins) && devCoins > 0) {
   kitchen.state.coins = devCoins;
   kitchen.state.shiftStartCoins = devCoins;
 }
+const devPots = devParams ? Number(devParams.get('pots')) : NaN;
+if (browserDetail && Number.isInteger(devPots) && devPots >= 2 && devPots <= 6) {
+  kitchen.state.potsUnlocked = devPots;
+  kitchen.state.shiftStartPotsUnlocked = devPots;
+  for (let i = 0; i < devPots; i++) kitchen.state.pots[i].unlocked = true;
+}
 const fallbackScene = browserDetail ? 'detail' : 'feed';
 box = layoutBox();
 

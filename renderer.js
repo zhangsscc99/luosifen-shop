@@ -1,9 +1,14 @@
-// Shared drawing primitives. Local coordinates keep the same art usable on tickets,
-// the worktop and the small Feed demonstration.
+// 2D 平涂手绘共享绘制原语（统一暖色手绘描边、平涂色块 + 手绘明暗，无 3D 金属/照片渲染）。
 export const THEME = {
   bgTop: '#fbf3e4',
-  ink: '#2d1b10',
-  inkSoft: '#6d503c',
+  ink: '#3b201c',
+  inkSoft: '#6d4c3b',
+  woodBase: '#dfa05e',
+  woodAlt: '#d59351',
+  woodLight: '#f2c788',
+  woodDark: '#8b462a',
+  gold: '#ffd644',
+  cream: '#fff9ea',
 };
 
 export function roundRect(ctx, x, y, w, h, r) {
@@ -19,7 +24,7 @@ export function roundRect(ctx, x, y, w, h, r) {
 
 export function drawBackdrop(ctx, canvas) {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.fillStyle = '#4c2128';
+  ctx.fillStyle = '#5a2b26';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 }
 
@@ -40,6 +45,7 @@ export function local(c, x, y, sx = 1, sy = sx, angle = 0) {
   c.lineJoin = c.lineCap = 'round';
 }
 
+// 兼容保留：仅用于大面积天空等柔和平涂背景，物件一律用平涂色块+赛璐璐暗面
 export function gradient(c, x, y, dx, dy, ...colors) {
   const g = c.createLinearGradient(x, y, x + dx, y + dy);
   colors.forEach((color, i) => g.addColorStop(i / (colors.length - 1), color));
@@ -48,7 +54,6 @@ export function gradient(c, x, y, dx, dy, ...colors) {
 
 function paint(c, fill, stroke, width) {
   if (fill) {
-    // Reset opacity before a gradient following translucent shadows on native 2D.
     if (typeof fill !== 'string') c.fillStyle = '#ffffff';
     c.fillStyle = fill;
     c.fill();
@@ -60,18 +65,17 @@ function paint(c, fill, stroke, width) {
   }
 }
 
-export function oval(c, x, y, rx, ry, fill, stroke, width = 2, angle = 0) {
+export function oval(c, x, y, rx, ry, fill, stroke, width = 2.5, angle = 0) {
   c.beginPath();
   c.ellipse(x, y, rx, ry, angle, 0, Math.PI * 2);
   paint(c, fill, stroke, width);
 }
 
-export function box(c, x, y, w, h, radius, fill, stroke, width = 2) {
+export function box(c, x, y, w, h, radius, fill, stroke, width = 2.5) {
   roundRect(c, x, y, w, h, radius);
   paint(c, fill, stroke, width);
 }
 
-// A segment with one/two/three coordinate pairs is a line/quadratic/cubic.
 export function path(c, fill, stroke, width, start, ...segments) {
   c.beginPath();
   c.moveTo(...start);
@@ -93,13 +97,13 @@ export function lettering(c, font, str, x, y, size, color, edge, maxWidth) {
   c.textAlign = 'center';
   c.textBaseline = 'middle';
   c.lineJoin = 'round';
-  c.lineWidth = Math.max(3, size * .21);
+  c.lineWidth = Math.max(3, size * 0.22);
   c.strokeStyle = edge;
   c.strokeText(str, x, y, maxWidth);
   drawText(c, font, str, x, y, size, color, 'center', maxWidth);
 }
 
+// 2D 平涂软投影（单层平涂深暖棕椭圆，避免重 3D 模糊/多层黑影）
 export function shadow(c, x, y, rx, ry) {
-  oval(c, x + 3, y + 3, rx, ry, 'rgba(72,26,25,.21)');
-  oval(c, x, y, rx * .87, ry * .91, 'rgba(58,19,20,.35)');
+  oval(c, x + 4, y + 4, rx, ry, 'rgba(92, 42, 26, 0.24)');
 }

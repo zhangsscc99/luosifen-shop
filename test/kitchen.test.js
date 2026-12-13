@@ -18,6 +18,8 @@ import {
   INGREDIENT_MAP,
   BASE_PRICE,
   getLevelConfig,
+  getLevelNewLockables,
+  estimateOptimalPathSeconds,
 } from '../kitchen.js';
 
 const ALL_INGREDIENT_IDS = INGREDIENTS.map((i) => i.id);
@@ -684,7 +686,7 @@ test('配料解锁：金币不足拦截、解锁扣钱且本关立即可用、�
   const vegOrder = {
     spice: 1,
     avoid: ['cong'],
-    baseRequired: ['suansun', 'muer', 'fuzhu', 'huasheng'],
+    baseRequired: ['suansun', 'muer', 'fuzhu'],
     extras: ['qingcai'],
     garnishRequired: [],
     reward: BASE_PRICE + 6,
@@ -774,10 +776,10 @@ test('关卡 1→N 可用配料集合单调不减，且全解锁+全买锅经济
   // 场景 A：自然逐关推进 + 逐关赚币解锁，可用配料集合单调不减
   const k = createKitchen({ rng: makeRng(404) });
   const unlockPlan = [
-    ['qingcai', 'ludan'],       // L1
-    ['xiangcai', 'suandoujiao'], // L2
-    ['luosirou', 'yazhang'],    // L3
-    ['zhujiao'],                // L4
+    ['huasheng', 'qingcai'],    // L1
+    ['ludan', 'xiangcai'],      // L2
+    ['suandoujiao', 'luosirou'], // L3
+    ['yazhang', 'zhujiao'],     // L4
     [],                         // L5
   ];
 
@@ -835,4 +837,271 @@ test('关卡 1→N 可用配料集合单调不减，且全解锁+全买锅经济
     conservativeFourLevelNet >= totalIngredientCost + totalPotCost,
     `4 关保守净收益 ¥${conservativeFourLevelNet} 应覆盖全配料(¥${totalIngredientCost})+全买锅(¥${totalPotCost})`
   );
+});
+
+test('BRIEF-v3 第 1 关可加配料 ≤5、前 3 关每关新增可解锁项 ≤2 且价格亲民', () => {
+  assert.ok(INITIAL_UNLOCKED_INGREDIENTS.length >= 4 && INITIAL_UNLOCKED_INGREDIENTS.length <= 5,
+    '第 1 关开局可加配料应为 4-5 样，实际: ' + INITIAL_UNLOCKED_INGREDIENTS.length);
+
+  for (const lvl of [1, 2, 3]) {
+    const newItems = getLevelNewLockables(lvl);
+    assert.ok(newItems.length >= 1 && newItems.length <= 2,
+      `第 ${lvl} 关新增可解锁项应为 1-2 样，实际: ${newItems.length}`);
+  }
+
+  // 第 1 关可见配料 = 5 已解锁 + 2 可解锁 = 7 碟，不会摆一堆锁
+  const k = createKitchen({ rng: makeRng(501) });
+  const visibleL1 = k.getVisibleIngredients(1);
+  const lockedVisibleL1 = visibleL1.filter((id) => !k.isIngredientUnlocked(id));
+  assert.equal(lockedVisibleL1.length, 2, '第 1 关台面锁定碟应不超过 2 个');
+  for (const id of lockedVisibleL1) {
+    assert.ok(INGREDIENT_MAP[id].unlockPrice <= BASE_PRICE,
+      `第 1 关解锁项 ${id} 价格 ¥${INGREDIENT_MAP[id].unlockPrice} 应 ≤ 1 单基础收入 ¥${BASE_PRICE}`);
+  }
+});
+
+test('BRIEF-v3 第 1 关教学关：时限 ≥2×最优路径（最优路径 ≤ 时限×60%）、单 2-3 单、分步引导、无失败惩罚', () => {
+  const cfg1 = getLevelConfig(1);
+  const optimalSec = estimateOptimalPathSeconds(cfg1, INITIAL_UNLOCKED_INGREDIENTS);
+  assert.ok(optimalSec <= cfg1.duration * 0.6,
+    `第 1 关最优路径 ${optimalSec}s 必须 ≤ 时限×60% (${cfg1.duration * 0.6}s)`);
+  assert.ok(cfg1.duration >= optimalSec * 2,
+    `第 1 关时限 ${cfg1.duration}s 必须 ≥ 2×最优路径 (${optimalSec * 2}s)`);
+  assert.ok(cfg1.autoOrderCap >= 2 && cfg1.autoOrderCap <= 3,
+    `第 1 关教学单数应为 2-3 单，实际: ${cfg1.autoOrderCap}`);
+  assert.equal(cfg1.noFailPenalty, true, '第 1 关必须无失败惩罚');
+
+  // 1. 验证第 1 关分步引导完整走通：加汤 → 加粉 → 按序配料 → 辣油 → 开火 → 沸腾 → 出餐
+  const k = createKitchen({ rng: makeRng(502), initialLevel: 1 });
+  k.state.customers = [];
+  const ord = {
+    spice: 1,
+    avoid: ['cong'],
+    baseRequired: ['suansun', 'muer', 'fuzhu'],
+    extras: [],
+    garnishRequired: [],
+    reward: BASE_PRICE,
+  };
+  const c = k.spawnCustomer(ord);
+  k.selectCustomer(c.id);
+
+  assert.equal(k.getTutorialGuide().step, 'water');
+  assert.equal(k.getTutorialGuide().targetId, 'water');
+  assert.equal(k.addWater().ok, true);
+
+  assert.equal(k.getTutorialGuide().step, 'noodles');
+  assert.equal(k.getTutorialGuide().targetId, 'noodles');
+  assert.equal(k.addNoodles().ok, true);
+
+  for (const bId of ord.baseRequired) {
+    const g = k.getTutorialGuide();
+    assert.equal(g.step, 'base');
+    assert.equal(g.targetType, 'ingredient');
+    assert.equal(g.targetId, bId);
+    assert.equal(k.addIngredient(bId).ok, true);
+  }
+
+  assert.equal(k.getTutorialGuide().step, 'chili');
+  assert.equal(k.getTutorialGuide().targetId, 'chili');
+  assert.equal(k.addIngredient('chili').ok, true);
+
+  assert.equal(k.getTutorialGuide().step, 'cook');
+  assert.equal(k.getTutorialGuide().targetId, 'cook');
+  assert.equal(k.startCook().ok, true);
+
+  assert.equal(k.getTutorialGuide().step, 'wait_boil');
+  for (let i = 0; i < 25; i++) k.tick(0.2);
+  assert.equal(k.state.pots[0].stage, 'boiling');
+
+  assert.equal(k.getTutorialGuide().step, 'serve');
+  assert.equal(k.getTutorialGuide().targetId, 'bowl');
+  assert.equal(k.servePot().ok, true);
+
+  // 2. 验证第 1 关无失败惩罚：即使 0 出餐时间耗尽或多次失误也不会判经营失败
+  const kNoFail = createKitchen({ rng: makeRng(503), initialLevel: 1 });
+  kNoFail.state.timeLeft = 0.05;
+  kNoFail.tick(0.2);
+  assert.equal(kNoFail.state.phase, 'settlement');
+  assert.equal(kNoFail.state.settlement.failed, false, '第 1 关教学关时间到 0 单也不应判失败惩罚');
+  assert.equal(kNoFail.state.settlement.passed, true);
+});
+
+test('BRIEF-v3 点料自动派锅：连点汤水派两锅、米粉落唯一待粉锅、无匹配拦截、先点锅兜底与忌口校验', () => {
+  const k = createKitchen({ rng: makeRng(601), unlockedIngredients: ALL_INGREDIENT_IDS });
+  k.state.customers = [];
+  const o1 = makeFixedOrder({ spice: 1, avoid: ['cong'], extras: ['qingcai'] });
+  const o2 = makeFixedOrder({ spice: 2, avoid: ['xiangcai'], extras: ['ludan'] });
+  k.spawnCustomer(o1);
+  k.spawnCustomer(o2);
+
+  // 1. 不先点锅，连点两次「加汤水」：0 号空锅与 1 号空锅各加一次并设为当前锅
+  const w1 = k.addWater();
+  assert.equal(w1.ok, true);
+  assert.equal(w1.potId, 0);
+  assert.equal(w1.autoDispatched, true);
+  assert.equal(k.state.selectedPotId, 0);
+  assert.equal(k.state.pots[0].stage, 'broth');
+
+  const w2 = k.addWater();
+  assert.equal(w2.ok, true);
+  assert.equal(w2.potId, 1);
+  assert.equal(w2.autoDispatched, true);
+  assert.equal(k.state.selectedPotId, 1);
+  assert.equal(k.state.pots[1].stage, 'broth');
+
+  // 无空锅时再点加汤水：被拦截，不覆写已有锅
+  const w3 = k.addWater();
+  assert.equal(w3.ok, false);
+  assert.equal(w3.reason, 'no_matching_pot');
+
+  // 2. 先给 0 号锅加米粉，此时仅 1 号锅处于 broth（唯一待加粉锅）
+  assert.equal(k.addNoodles(0).ok, true);
+  assert.equal(k.state.pots[0].stage, 'seasoning');
+  assert.equal(k.state.pots[1].stage, 'broth');
+  k.selectPot(0); // 故意停在 0 号锅，再不切锅直接点「加米粉」
+  const nAuto = k.addNoodles();
+  assert.equal(nAuto.ok, true);
+  assert.equal(nAuto.potId, 1, '米粉必须自动落到唯一待加粉的 1 号锅');
+  assert.equal(k.state.pots[1].stage, 'seasoning');
+
+  // 所有锅都已加过粉时再点加米粉：拦截
+  const nNone = k.addNoodles();
+  assert.equal(nNone.ok, false);
+  assert.equal(nNone.reason, 'no_matching_pot');
+
+  // 3. 配料自动派锅：将两口锅都推至 extra 阶段（0 号要青菜，1 号要卤蛋）
+  for (const b of o1.baseRequired) assert.equal(k.addIngredient(b, 0).ok, true);
+  for (const b of o2.baseRequired) assert.equal(k.addIngredient(b, 1).ok, true);
+  assert.equal(k.state.pots[0].subStep, 'extra');
+  assert.equal(k.state.pots[1].subStep, 'extra');
+
+  // 不切锅，直接点「卤蛋」自动落 1 号锅，直接点「青菜」自动落 0 号锅
+  k.selectPot(0);
+  const autoEgg = k.addIngredient('ludan');
+  assert.equal(autoEgg.ok, true);
+  assert.equal(autoEgg.potId, 1, '卤蛋应自动派往需要卤蛋的 1 号锅');
+  const autoVeg = k.addIngredient('qingcai');
+  assert.equal(autoVeg.ok, true);
+  assert.equal(autoVeg.potId, 0, '青菜应自动派往需要青菜的 0 号锅');
+
+  // 4. 保留「先点锅再点料」作为精确操作兜底
+  const kPin = createKitchen({ rng: makeRng(602), unlockedIngredients: ALL_INGREDIENT_IDS });
+  assert.equal(kPin.selectPot(1).ok, true);
+  const pinnedWater = kPin.addWater();
+  assert.equal(pinnedWater.ok, true);
+  assert.equal(pinnedWater.potId, 1, '先点 1 号锅再点加汤水时，应优先落入 1 号锅');
+
+  // 5. 自动派锅严格遵守正式关忌口校验（第 3 关点唯一锅的忌口仍判做错）
+  const kFormal = createKitchen({ rng: makeRng(603), initialLevel: 3, unlockedIngredients: ALL_INGREDIENT_IDS });
+  kFormal.state.customers = [];
+  const oAvoid = makeFixedOrder({ spice: 1, avoid: ['suansun'], extras: ['qingcai'] });
+  kFormal.spawnCustomer(oAvoid);
+  assert.equal(kFormal.addWater().ok, true);
+  assert.equal(kFormal.addNoodles().ok, true);
+  const badRes = kFormal.addIngredient('suansun');
+  assert.equal(badRes.ok, false);
+  assert.equal(badRes.spoiled, true);
+  assert.equal(badRes.reason, 'avoided');
+});
+
+test('BRIEF-v3 点料自动派锅随机压力测试：500 次零错配', () => {
+  const rng = makeRng(20261213);
+  const k = createKitchen({ rng, initialLevel: 3, unlockedIngredients: ALL_INGREDIENT_IDS });
+  k.state.potsUnlocked = MAX_POTS;
+  k.state.shiftStartPotsUnlocked = MAX_POTS;
+  for (let i = 0; i < MAX_POTS; i++) k.state.pots[i].unlocked = true;
+
+  let mismatches = 0;
+  let handled = 0;
+
+  for (let trial = 0; trial < 500; trial++) {
+    while (k.state.customers.length < 3) {
+      if (!k.spawnCustomer()) break;
+    }
+    // 防止压测中途超时/糊锅/顾客气走进入结算，专注检验 500 次自动派锅本身
+    k.state.timeLeft = 60;
+    for (const c of k.state.customers) c.patience = c.maxPatience;
+    for (const p of k.state.pots) {
+      if (p.stage === 'boiling') p.boilTimer = Math.max(p.boilTimer, 2.0);
+    }
+
+    const pots = k.state.pots;
+    const emptyPot = pots.find((p) => p.stage === 'empty');
+    const brothPot = pots.find((p) => p.stage === 'broth');
+    const readyCookPot = pots.find((p) => p.stage === 'seasoning' && p.subStep === 'finish' &&
+      p.order.garnishRequired.every((g) => p.added.includes(g)) && p.chiliSpoons === p.order.spice);
+    const servableBoilingPot = pots.find((p) =>
+      p.stage === 'boiling' && k.state.customers.some((c) =>
+        p.chiliSpoons === c.order.spice &&
+        c.order.baseRequired.every((b) => p.added.includes(b)) &&
+        c.order.extras.every((e) => p.added.includes(e)) &&
+        c.order.garnishRequired.every((g) => p.added.includes(g)) &&
+        c.order.avoid.every((a) => !p.added.includes(a)) &&
+        p.added.every((id) => INGREDIENT_MAP[id].group !== 'extra' || c.order.extras.includes(id))
+      )
+    );
+
+    // 若某沸腾锅对应顾客已被其他锅提前交付，先清掉腾出空锅（避免无匹配死占）
+    for (const p of pots) {
+      if (p.stage === 'boiling' && p !== servableBoilingPot && !k.state.customers.some((c) => c.id === p.targetCustomerId)) {
+        k.trashPot(p.id);
+        k.state.consecutiveFails = 0;
+        k.state.levelLoss = 0;
+      }
+    }
+
+    const neededCandidates = [];
+    for (const p of pots) {
+      if (p.stage !== 'seasoning' || !p.order) continue;
+      if (p.subStep === 'base') {
+        const next = p.order.baseRequired.find((id) => !p.added.includes(id));
+        if (next) neededCandidates.push({ id: next, expectedFirstPot: pots.find((q) => q.stage === 'seasoning' && q.subStep === 'base' && q.order.baseRequired.includes(next) && !q.added.includes(next)).id });
+      } else if (p.subStep === 'extra') {
+        const next = p.order.extras.find((id) => !p.added.includes(id));
+        if (next) neededCandidates.push({ id: next, expectedFirstPot: pots.find((q) => q.stage === 'seasoning' && q.subStep === 'extra' && q.order.extras.includes(next) && !q.added.includes(next)).id });
+      } else if (p.subStep === 'finish') {
+        const nextG = p.order.garnishRequired.find((id) => !p.added.includes(id));
+        if (nextG) neededCandidates.push({ id: nextG, expectedFirstPot: pots.find((q) => q.stage === 'seasoning' && q.subStep === 'finish' && q.order.garnishRequired.includes(nextG) && !q.added.includes(nextG)).id });
+        else if (p.chiliSpoons < p.order.spice) neededCandidates.push({ id: 'chili', expectedFirstPot: pots.find((q) => q.stage === 'seasoning' && q.subStep === 'finish' && q.chiliSpoons < q.order.spice).id });
+      }
+    }
+
+    // 重置显式锁锅标记，验证纯按锅号顺序自动派锅
+    k.state.explicitPotSelected = false;
+    const roll = rng();
+
+    if (servableBoilingPot && roll < 0.35) {
+      const res = k.servePot();
+      if (!res.ok) mismatches++;
+      handled++;
+    } else if (readyCookPot && roll < 0.55) {
+      const res = k.startCook();
+      if (!res.ok || res.potId !== readyCookPot.id) mismatches++;
+      handled++;
+    } else if (neededCandidates.length > 0 && roll < 0.78) {
+      const pick = neededCandidates[Math.floor(rng() * neededCandidates.length)];
+      const res = k.addIngredient(pick.id);
+      if (!res.ok || res.potId !== pick.expectedFirstPot) mismatches++;
+      handled++;
+    } else if (brothPot && roll < 0.88) {
+      const res = k.addNoodles();
+      if (!res.ok || res.potId !== brothPot.id) mismatches++;
+      handled++;
+    } else if (emptyPot) {
+      const res = k.addWater();
+      if (!res.ok || res.potId !== emptyPot.id) mismatches++;
+      handled++;
+    } else {
+      const res = k.addWater();
+      if (res.ok || res.reason !== 'no_matching_pot') mismatches++;
+      handled++;
+    }
+
+    if (pots.some((p) => p.stage === 'cooking')) {
+      k.tick(0.25);
+    }
+  }
+
+  assert.equal(handled, 500, '必须完成 500 次自动派锅随机压测');
+  assert.equal(mismatches, 0, '500 次随机自动派锅出现错配: ' + mismatches);
 });
