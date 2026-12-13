@@ -324,6 +324,11 @@ const devLevel = devParams ? Number(devParams.get('level')) : NaN;
 if (browserDetail && Number.isInteger(devLevel) && devLevel >= 1) {
   kitchen.startLevel(devLevel);
 }
+const devCoins = devParams ? Number(devParams.get('coins')) : NaN;
+if (browserDetail && Number.isInteger(devCoins) && devCoins > 0) {
+  kitchen.state.coins = devCoins;
+  kitchen.state.shiftStartCoins = devCoins;
+}
 const fallbackScene = browserDetail ? 'detail' : 'feed';
 box = layoutBox();
 

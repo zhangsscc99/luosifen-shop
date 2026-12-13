@@ -153,10 +153,10 @@ test('dev-only 浏览器入口（Feed / 教学关 / 正式关 / 失败重闯）�
     assert.ok(stats.uniqueColors >= 20, `Detail DPR=${dpr} 视觉色彩过于单一: ${stats.uniqueColors}`);
 
     const labels = await getLabels();
-    for (const mustHave of ['第1关·教学', '加汤水', '加米粉', '垃圾桶', '酸笋', '木耳', '螺蛳肉', '猪脚', '鸭掌', '辣椒油', '买新砂锅', '禁加', '不要加·禁']) {
+    for (const mustHave of ['第1关·教学', '加汤水', '加米粉', '垃圾桶', '酸笋', '木耳', '螺蛳肉', '猪脚', '鸭掌', '辣椒油', '买新砂锅', '禁加', '不要加·禁', '¥25', '¥65']) {
       assert.ok(labels.includes(mustHave), `教学关画面缺少关键元素: ${mustHave}`);
     }
-    assert.ok(labels.some((l) => /^此单要 [123] 勺$/.test(l)), '教学关辣椒油按钮缺少「此单要 X 勺」目标提示');
+    assert.ok(labels.some((l) => /^此单要 [12] 勺$/.test(l)), '第1关辣椒油按钮应提示 1-2 勺目标提示');
 
     const shot = await send('Page.captureScreenshot', { format: 'png' });
     writeFileSync(shotsDir + '/' + (dpr === 2 ? 'tutorial-level1.png' : 'detail-dpr1.png'), Buffer.from(shot.data, 'base64'));
@@ -279,12 +279,16 @@ async function frameDelta() {
 // Isolated rendering fixture in the same browser. It uses a separate kitchen
 // and canvas, so no altered save data or clock is exposed to the playable page.
 async function fullBenchFixture() {
-  const { createKitchen } = await import('/kitchen.js');
+  const { createKitchen, INGREDIENTS: ALL_ING } = await import('/kitchen.js');
   const { FALLBACK_DETAIL, detailLayout } = await import('/layout.js');
   const { createScene } = await import('/scenes/detail.js');
   let seed = 93;
-  const k = createKitchen({ initialLevel: 3, rng: () => (seed = seed * 16807 % 2147483647) / 2147483647 });
-  k.restore({ coins: 116, potsUnlocked: 6, level: 3 });
+  const k = createKitchen({
+    initialLevel: 3,
+    unlockedIngredients: ALL_ING.map((i) => i.id),
+    rng: () => (seed = seed * 16807 % 2147483647) / 2147483647,
+  });
+  k.restore({ coins: 116, potsUnlocked: 6, level: 3, unlockedIngredients: ALL_ING.map((i) => i.id) });
   const canvas = document.createElement('canvas');
   canvas.width = 720;
   canvas.height = 1560;
@@ -391,15 +395,15 @@ test('390px 主厨台实测、静止/沸腾帧差、实物交付、单排横滑�
   assert.ok(still < .001);
   const labels = await evaluate('[...window.__labels]');
   const avoid = findAvoidedIdFromLabels(labels);
-  const spice = Number(labels.find(v => /^[123]勺辣$/.test(v))[0]);
-  const extra = labels.map(name => NAME_TO_ID[name]).find(id => d.ingredients.some(r => r.id === id && r.group === 'extra'));
+  const spice = Number(labels.find(v => /^[12]勺辣$/.test(v))[0]);
+  const extra = labels.map(name => NAME_TO_ID[name]).find(id => d.ingredients.some(r => r.id === id && r.group === 'extra') && labels.includes('待加'));
   await tap(d.pause);
   assert.ok(await evaluate('window.__labels.has("已暂停 · 点右上角继续营业")'));
   assert.equal(await run(frameDelta), 0);
   await tap(d.pause);
   await tap(d.actions.water);
   await tap(d.actions.noodles);
-  const items = ['suansun', 'muer', 'fuzhu', 'huasheng', extra, 'cong', 'xiangcai', ...Array(spice).fill('chili')];
+  const items = ['suansun', 'muer', 'fuzhu', 'huasheng', ...(extra ? [extra] : []), 'cong', ...Array(spice).fill('chili')];
   for (const id of items) if (id !== avoid) await tap(d.ingredients.find(r => r.id === id));
   await tap(d.actions.cook);
   await delay(1500);
@@ -428,4 +432,85 @@ test('390px 主厨台实测、静止/沸腾帧差、实物交付、单排横滑�
   t.diagnostic('锅内相对素粉的变化像素 ' + JSON.stringify(full.counts));
   full.counts.forEach(([, count], i) => assert.ok(count > (full.counts[i - 1]?.[1] || 0)));
   writeFileSync(shotsDir + '/six-pots.png', Buffer.from(full.png, 'base64'));
+});
+
+test('配料逐步解锁视觉与触控验收（第1关配料区、锁定碟买不起/买得起、解锁后立即可用）', { timeout: 45000 }, async (t) => {
+  const origin = await serveApp(t);
+  const send = await launchChrome(t);
+  mkdirSync(shotsDir, { recursive: true });
+  await send('Page.enable');
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: '(' + observeLabels + ')()' });
+
+  const evaluate = async (expr) => {
+    const { result, exceptionDetails } = await send('Runtime.evaluate', {
+      expression: expr,
+      awaitPromise: true,
+      returnByValue: true,
+    });
+    if (exceptionDetails) throw new Error(exceptionDetails.exception?.description || exceptionDetails.text);
+    return result.value;
+  };
+  const delay = (ms) => new Promise((r) => setTimeout(r, ms));
+  const saveJpg = async (name) => {
+    const img = await send('Page.captureScreenshot', { format: 'jpeg', quality: 90 });
+    writeFileSync(shotsDir + '/' + name + '.jpg', Buffer.from(img.data, 'base64'));
+  };
+
+  const scale = 844 / 1560;
+  const dx = 195 - 360 * scale;
+  const tap = async (r) => {
+    const x = (r.x + r.w / 2) * scale + dx;
+    const y = (r.y + r.h / 2) * scale;
+    await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y, id: 1 }] });
+    await delay(40);
+    await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await delay(160);
+  };
+
+  const d = detailLayout(FALLBACK_DETAIL);
+  const qingcaiRect = d.ingredients.find((r) => r.id === 'qingcai');
+  assert.ok(qingcaiRect);
+
+  // 1. 第 1 关开局（0 金币）：6 样可用 + 7 样锁定灰化并标价
+  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+  await send('Page.navigate', { url: origin + '/?scene=detail' });
+  await waitFor(() => evaluate('window.__labels && window.__labels.has("加汤水") && window.__labels.has("¥25")'));
+  await delay(280);
+  const l1Labels = await evaluate('[...window.__labels]');
+  for (const priceTag of ['¥25', '¥30', '¥35', '¥45', '¥55', '¥65']) {
+    assert.ok(l1Labels.includes(priceTag), '第1关锁定碟缺少解锁价格标签: ' + priceTag);
+  }
+  assert.ok(l1Labels.includes('招牌原味'), '第1关无已解锁加菜时应显示招牌原味订单');
+  assert.ok(!l1Labels.includes('可解锁'), '0 金币时不应有可解锁高亮');
+  await saveJpg('unlock-01-level1-rack');
+
+  // 2. 点击买不起的锁定碟（青菜 ¥25）：拦截提示金币不足 + 价格，不加料
+  await evaluate('window.__labels.clear()');
+  await tap(qingcaiRect);
+  await delay(120);
+  const blockedLabels = await evaluate('[...window.__labels]');
+  assert.ok(blockedLabels.some((l) => l.includes('金币不足') && l.includes('¥25')), '点击买不起的锁定碟应提示金币不足与价格');
+  await saveJpg('unlock-02-unaffordable-tap');
+
+  // 3. 金币足够时（?scene=detail&coins=40）：≤¥40 的锁定碟亮金标「可解锁」，>¥40 的锁定碟保持灰锁态
+  await send('Page.navigate', { url: origin + '/?scene=detail&coins=40' });
+  await waitFor(() => evaluate('window.__labels && window.__labels.has("可解锁") && window.__labels.has("¥65")'));
+  await delay(280);
+  const affordLabels = await evaluate('[...window.__labels]');
+  assert.ok(affordLabels.includes('可解锁'), '金币 ≥ ¥25 时应显示可解锁高亮态');
+  assert.ok(affordLabels.includes('40'), 'HUD 应显示当前金币 40');
+  await saveJpg('unlock-03-affordable-gold');
+
+  // 4. 点击青菜（¥25）完成解锁：扣钱 40 -> 15，青菜碟立即可点（无 ¥25 标签），且余钱 15 不足其他碟（可解锁消失）
+  await evaluate('window.__labels.clear()');
+  await tap(qingcaiRect);
+  await delay(180);
+  await evaluate('window.__labels.clear()');
+  await delay(120);
+  const afterUnlockLabels = await evaluate('[...window.__labels]');
+  assert.ok(afterUnlockLabels.includes('15'), '解锁青菜 ¥25 后金币应从 40 扣至 15');
+  assert.ok(!afterUnlockLabels.includes('¥25'), '青菜解锁后不应再显示 ¥25 锁价标签');
+  assert.ok(!afterUnlockLabels.includes('可解锁'), '余钱 ¥15 不足以买其余锁定碟（最低 ¥30）');
+  assert.ok(afterUnlockLabels.some((l) => l.includes('已解锁「青菜」') && l.includes('本关立即可点')), '应提示解锁成功并本关立即可点');
+  await saveJpg('unlock-04-unlocked-active');
 });

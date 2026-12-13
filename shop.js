@@ -116,18 +116,55 @@ export function hud(c, font, b, state, paused) {
   c.restore();
 }
 
+function padlock(c, x, y, scale, canUnlock) {
+  local(c, x, y, scale);
+  box(c, -11, -24, 22, 22, 10, null, canUnlock ? '#fff1a6' : '#d5dce8', 4.5);
+  box(c, -17, -7, 34, 25, 6, canUnlock ? '#f09414' : '#5e6678', canUnlock ? '#692a11' : '#2d2c38', 2.8);
+  line(c, canUnlock ? '#ffdf78' : '#96a0b2', 2.5, [-11, -2], [11, -2]);
+  oval(c, 0, 3, 4.2, 4.2, canUnlock ? '#59230e' : '#232430');
+  line(c, canUnlock ? '#59230e' : '#232430', 3.5, [0, 5], [0, 12]);
+  c.restore();
+}
+
 function dish(c, font, r, status) {
   const d = r.diameter;
   const cy = r.y + r.h * (r.h > 170 ? .56 : .43);
   local(c, r.x + r.w / 2, cy, 1, Math.min(1, r.h / (d * .98)));
+  const name = INGREDIENT_MAP[r.id].name;
+  const y = d * .39;
+  if (status.locked) {
+    porcelain(c, 0, 0, d, status.canUnlock ? '#d98c1f' : '#7b808c');
+    if (status.canUnlock) {
+      oval(c, 0, 0, d * .49, d * .36, null, '#ffd84d', 4.5);
+    } else if (status.blockedFlash) {
+      oval(c, 0, 0, d * .49, d * .36, null, '#ff4d4f', 5);
+    }
+    food(c, r.id, 0, -4, d * .82);
+    oval(c, 0, -1, d * .44, d * .31,
+      status.blockedFlash ? '#8c2224a8' : status.canUnlock ? '#4a351975' : '#353844b8',
+      status.canUnlock ? '#ffd859' : '#a0a8b8', 2.5);
+    line(c, status.canUnlock ? '#fff3ba88' : '#dce3ef66', 3, [-d * .26, -d * .16], [-d * .08, -d * .24]);
+    padlock(c, 0, -4, d / 130, status.canUnlock);
+    if (status.canUnlock) {
+      lettering(c, font, '可解锁', 0, y - 22, 17, '#fff7a8', '#8c370c', d);
+    }
+    lettering(c, font, name, 0, y, 23, status.canUnlock ? '#fff9d6' : '#d5d2cc', status.canUnlock ? '#692b14' : '#35333d', d);
+    const priceLabel = '¥' + status.unlockPrice;
+    const pw = 58;
+    box(c, d * .49 - pw, -d * .42, pw, 26, 11,
+      status.canUnlock ? '#e58600' : '#4a4f5e',
+      status.canUnlock ? '#fff2a6' : '#c0c7d6');
+    drawText(c, font, priceLabel, d * .49 - pw / 2, -d * .42 + 14, 19,
+      status.canUnlock ? '#fff' : '#e6eaf2', 'center', pw - 4);
+    c.restore();
+    return;
+  }
   const rim = { base: '#236996', extra: '#c14a37', finish: '#138974' }[r.group];
   porcelain(c, 0, 0, d, rim);
   if (status.needed || status.avoidWarning || status.added) {
     oval(c, 0, 0, d * .48, d * .35, null, status.avoidWarning ? '#f53b23' : status.added ? '#28d593' : '#ffce24', 5);
   }
   food(c, r.id, 0, -4, d * .82);
-  const name = INGREDIENT_MAP[r.id].name;
-  const y = d * .39;
   lettering(c, font, name, 0, y, 23, '#fffde4', '#652620', d);
   if (status.avoidWarning) {
     oval(c, 0, 0, d * .42, d * .30, status.blockedFlash ? '#ff1a184d' : '#4c35475e');
@@ -178,6 +215,9 @@ export function rail(c, font, b, kitchen, paused) {
       const x = t.x + (i + .5) * unit;
       porcelain(c, x, y, unit * .84);
       food(c, id, x, y - 1, unit * .71);
+      if (!kitchen.isIngredientUnlocked(id)) {
+        oval(c, x, y, unit * .36, unit * .25, '#353844a8');
+      }
     });
   }
   for (const item of b.ingredients) dish(c, font, item, kitchen.getIngredientStatus(item.id));

@@ -208,9 +208,20 @@ export function createScene() {
       return;
     }
 
-    // 4. 底部配料区（必配底料 / 点单加菜 / 佐料与辣油）
+    // 4. 底部配料区（未解锁碟子点按用金币永久解锁；已解锁碟子点按立即加料）
     for (const ingRect of b.ingredients) {
       if (!inside(p, ingRect)) continue;
+      if (!k.isIngredientUnlocked(ingRect.id)) {
+        const res = k.unlockIngredient(ingRect.id);
+        if (res.ok) {
+          app.store.saveProgress();
+          app.vibrate();
+        } else if (res.blocked) {
+          app.vibrate();
+        }
+        app.invalidate();
+        return;
+      }
       const res = k.addIngredient(ingRect.id);
       if (res.ok || res.spoiled || res.blocked) app.vibrate();
       app.invalidate();
@@ -264,7 +275,7 @@ export function createScene() {
       { label: '完成单数 / 准确率', value: s.servedCount + '/' + s.targetServed + ' 单  ·  ' + s.accuracy + '%', color: THEME.ink },
       { label: '失误明细（丢桶/糊锅/气走）', value: s.trashCount + ' / ' + s.burntCount + ' / ' + s.angryLeaves, color: THEME.inkSoft },
       { label: '当前钱包金币', value: '¥' + s.coins, color: '#c97610', bold: true },
-      { label: '已拥有砂锅', value: s.potsUnlocked + ' / ' + MAX_POTS + ' 口', color: THEME.ink },
+      { label: '砂锅 / 已解锁配料', value: s.potsUnlocked + '/' + MAX_POTS + ' 口 · ' + s.unlockedCount + '/' + s.totalIngredients + ' 碟', color: THEME.ink },
     ];
 
     const btnTop = b.settlement.retryLevelBtn.y;
