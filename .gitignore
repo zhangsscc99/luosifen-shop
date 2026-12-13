@@ -1,0 +1,4 @@
+.douyin-interact-bridge-cli/
+node_modules
+.DS_Store
+*.log
