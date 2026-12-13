@@ -18,7 +18,7 @@ import {
   lettering,
 } from '../renderer.js';
 import { drawClaypot, vessel } from '../cookware.js';
-import { storefront, worktop, hud, rail, potPager, dish, drawTutorialSpotlight, drawTimerIntroBanner } from '../shop.js';
+import { storefront, worktop, hud, rail, potPager, dish, drawTutorialSpotlight, drawTimerIntroBanner, drawIntroOverlay, drawEntranceOverlay } from '../shop.js';
 import { queue } from '../patrons.js';
 
 let loadedLevels = null;
@@ -120,12 +120,45 @@ export function createScene() {
       return;
     }
 
+    // 开场介绍阶段：仅响应「跳过」与「下一步 / 开始营业」，彻底拦截其余台面点击
+    if (st.stage === 'intro') {
+      if (inside(p, b.intro.skipBtn)) {
+        const res = k.skipIntro();
+        if (res.ok) {
+          app.store.markIntroSeen?.();
+          app.store.saveProgress?.();
+          app.vibrate();
+        }
+        app.invalidate();
+        return;
+      }
+      if (inside(p, b.intro.nextBtn)) {
+        const res = k.advanceIntro();
+        if (res.ok && res.done) {
+          app.store.markIntroSeen?.();
+          app.store.saveProgress?.();
+        }
+        if (res.ok) app.vibrate();
+        app.invalidate();
+        return;
+      }
+      return;
+    }
+
     if (inside(p, b.pause)) {
       paused = !paused;
       app.invalidate();
       return;
     }
     if (paused) return;
+
+    // 客人入店走路 / 分步报单演出期间：拦截全部加料/开火/出餐/买锅操作，给出友好提示
+    if (st.stage !== 'cookable') {
+      k.addWater();
+      app.vibrate();
+      app.invalidate();
+      return;
+    }
 
     if (b.rack && inside(p, b.rack)) {
       offset = b.compact
@@ -475,6 +508,7 @@ export function createScene() {
       cachedLayout = null;
       cachedKey = '';
       if (loadedLevels) app.store.kitchen.setLevels(loadedLevels);
+      app.store.kitchen.enterDetailScene();
     },
 
     unmount() {
@@ -519,7 +553,7 @@ export function createScene() {
       if (!b) return;
       if (type === 'pointerdown') {
         drag = null;
-        if (!paused && app.store.kitchen.state.phase === 'playing') {
+        if (!paused && app.store.kitchen.state.phase === 'playing' && app.store.kitchen.state.stage === 'cookable') {
           if (b.maxPotOffset > 0 && inside(p, b.stoveRect)) {
             drag = { kind: 'pot', start: p, offset: potOffset, moved: false };
             return;
@@ -573,9 +607,9 @@ export function createScene() {
 
       const counter = b.worktopTop - 6;
       storefront(ctx, b.hud.y, counter, Math.max(720, b.box.right + 16));
-      if (st.phase !== 'settlement') queue(ctx, font, b, st);
+      if (st.phase !== 'settlement' && st.stage !== 'intro') queue(ctx, font, b, st, animTime);
       worktop(ctx, counter, st.phase === 'settlement' ? b.box.bottom : b.stoveRect, b.box.bottom);
-      hud(ctx, font, b, st, paused);
+      if (st.stage !== 'intro') hud(ctx, font, b, st, paused);
       if (st.phase === 'settlement') {
         renderSettlement(ctx, font, b, st);
         return;
@@ -624,7 +658,19 @@ export function createScene() {
         ctx.restore();
       }
 
-      // 第 1 关教学聚光引导（聚光高亮目标 + 压暗周围 + 大字高对比气泡 + 持续轻微抖动）
+      // BRIEF-v5：开场介绍覆层（首次进详情页播一次）
+      if (st.stage === 'intro') {
+        drawIntroOverlay(ctx, font, b, st, animTime);
+        return;
+      }
+
+      // BRIEF-v5：客人入店过场 & 分步订单 reveal & 报单气泡
+      if (st.stage === 'customer_walk_in' || st.stage === 'order_reveal') {
+        drawEntranceOverlay(ctx, font, b, st, animTime);
+        return;
+      }
+
+      // 第 1 关教学聚光引导（聚光高亮目标 + 全屏压暗周围 + 大字高对比气泡 + 持续轻微抖动）
       if (guide) {
         let targetRect = null;
         let drawTargetFn = null;

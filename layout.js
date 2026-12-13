@@ -253,6 +253,39 @@ export function detailLayout(box, opts = null) {
     retryLevelBtn: { x: cardX + 24, y: setBtnY, w: cardW - 48, h: setBtnH },
   };
 
+  // 8. 开场介绍覆层布局（跳过按钮 ≥ 88×88 且严格在 safeArea 内，大字气泡居中，下一步/开始营业按钮在底部）
+  const introSkipW = Math.max(MIN_HIT, Math.min(168, Math.floor(w * 0.36)));
+  const introSkipH = Math.max(MIN_HIT, 92);
+  const introSkipBtn = {
+    x: box.right - introSkipW - 8,
+    y: y + 8,
+    w: introSkipW,
+    h: introSkipH,
+  };
+  const introNextW = Math.max(MIN_HIT * 2, Math.min(w - 36, 440));
+  const introNextH = Math.max(MIN_HIT + 12, 102);
+  const introNextBtn = {
+    x: x + (w - introNextW) / 2,
+    y: box.bottom - introNextH - 18,
+    w: introNextW,
+    h: introNextH,
+  };
+  const introAvailTop = introSkipBtn.y + introSkipBtn.h + 20;
+  const introAvailH = Math.max(220, introNextBtn.y - introAvailTop - 20);
+  const introCardW = Math.min(w - 24, 656);
+  const introCardH = Math.min(540, introAvailH);
+  const introCard = {
+    x: x + (w - introCardW) / 2,
+    y: introAvailTop + (introAvailH - introCardH) / 2,
+    w: introCardW,
+    h: introCardH,
+  };
+  const intro = {
+    card: introCard,
+    skipBtn: introSkipBtn,
+    nextBtn: introNextBtn,
+  };
+
   return {
     box,
     hud,
@@ -279,5 +312,6 @@ export function detailLayout(box, opts = null) {
     compact,
     narrow,
     settlement,
+    intro,
   };
 }

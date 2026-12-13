@@ -76,6 +76,12 @@ test('详情页所有命中区（顾客卡/6口锅/翻页键/操作栏/垃圾桶
     ];
     assertHitRectsValid('Detail-Settlement', settlementRects, box);
     assertHitRectsValid('Detail-FailedSettlement', [{ ...d.settlement.retryLevelBtn, label: 'settlement-retryLevel' }], box);
+
+    // BRIEF-v5：开场介绍跳过按钮与下一步按钮 ≥ 88×88、互不重叠、全在 safeArea 内
+    assertHitRectsValid('Detail-Intro', [
+      { ...d.intro.skipBtn, label: 'intro-skipBtn' },
+      { ...d.intro.nextBtn, label: 'intro-nextBtn' },
+    ], box);
   }
 });
 
@@ -185,5 +191,11 @@ test('BRIEF-v3 主厨台：6 锅同一 y 带横排（单锅直径 ≥105px）、
       assertHitRectsValid('worktop-ingOffset-' + i, rects, b);
     }
     assert.equal(reached.size, 13);
+
+    // 开场跳过按钮在所有安全区下均满足 ≥ 88×88 且在安全区内
+    assertHitRectsValid('intro-safe-' + (b.right - b.left) + 'x' + (b.bottom - b.top), [
+      { ...d.intro.skipBtn, label: 'intro-skipBtn' },
+      { ...d.intro.nextBtn, label: 'intro-nextBtn' },
+    ], b);
   }
 });

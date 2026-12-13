@@ -19,6 +19,172 @@ export const TUTORIAL_TIMER_INTRO_TEXT = '从现在开始有倒计时了！要�
 export const TUTORIAL_STARTER_INGREDIENT = 'suansun';
 export const TUTORIAL_UNLOCK_SEQUENCE = ['muer', 'chili', 'cong', 'ludan', 'fuzhu'];
 
+// BRIEF-v5 先演再玩状态机：intro → customer_walk_in → order_reveal → cookable
+export const STAGES = ['intro', 'customer_walk_in', 'order_reveal', 'cookable'];
+export const STAGE_TRANSITIONS = {
+  intro: ['customer_walk_in'],
+  customer_walk_in: ['order_reveal'],
+  order_reveal: ['cookable'],
+  cookable: ['customer_walk_in'],
+};
+
+// 开场介绍（首次进详情页只播一次，大字高对比气泡，可跳过或逐条下一步）
+export const INTRO_STEPS = [
+  {
+    id: 'identity',
+    badge: '欢迎开张 · 柳州螺蛳粉小店',
+    lines: ['你是这家螺蛳粉店的主厨！', '街角小店今天正式开业'],
+    visual: 'storefront',
+    cta: '下一步',
+  },
+  {
+    id: 'flow',
+    badge: '玩法要点 1 / 3',
+    lines: ['加汤水 → 加米粉 → 按序加料', '开火猛煮，沸腾前出餐！'],
+    visual: 'flow',
+    cta: '下一步',
+  },
+  {
+    id: 'order_rules',
+    badge: '玩法要点 2 / 3',
+    lines: ['每位客人都会先走来报单', '看清忌口红叉和辣度勺数！'],
+    visual: 'rules',
+    cta: '下一步',
+  },
+  {
+    id: 'trash_and_pace',
+    badge: '玩法要点 3 / 3',
+    lines: ['加错料或煮糊只能丢垃圾桶', '前两单不计时，放心慢慢练！'],
+    visual: 'trash',
+    cta: '开始营业',
+  },
+];
+
+// 客人入店与分步报单演出时长参数（第1关完整演出；后续关卡/第2位起适度缩短，绝不跳过）
+export const PRESENTATION_CONFIG = {
+  level1First: {
+    walkDuration: 1.10,
+    greetDelay: 0.18,
+    revealStepInterval: 0.24,
+    calloutHold: 0.45,
+  },
+  level1Next: {
+    walkDuration: 0.95,
+    greetDelay: 0.15,
+    revealStepInterval: 0.22,
+    calloutHold: 0.40,
+  },
+  laterLevelFirst: {
+    walkDuration: 0.85,
+    greetDelay: 0.12,
+    revealStepInterval: 0.18,
+    calloutHold: 0.30,
+  },
+  laterLevelNext: {
+    walkDuration: 0.65,
+    greetDelay: 0.08,
+    revealStepInterval: 0.16,
+    calloutHold: 0.22,
+  },
+};
+
+export function getCustomerEntranceTiming(level, seqInLevel = 1) {
+  if (level === 1) {
+    return seqInLevel <= 1 ? PRESENTATION_CONFIG.level1First : PRESENTATION_CONFIG.level1Next;
+  }
+  return seqInLevel <= 1 ? PRESENTATION_CONFIG.laterLevelFirst : PRESENTATION_CONFIG.laterLevelNext;
+}
+
+export function buildOrderCalloutText(order) {
+  if (!order) return '老板，来碗招牌螺蛳粉！';
+  const spiceWords = { 0: '不加辣', 1: '微辣', 2: '中辣', 3: '重辣' };
+  const parts = [];
+  if (order.spice > 0) {
+    parts.push('老板，来碗' + (spiceWords[order.spice] || (order.spice + '勺辣')) + '螺蛳粉');
+  } else {
+    parts.push('老板，来碗招牌原味螺蛳粉');
+  }
+  if (order.extras && order.extras.length > 0) {
+    const extraNames = order.extras.map((id) => INGREDIENT_MAP[id]?.name || id).join('、');
+    parts.push('加' + extraNames);
+  }
+  if (order.avoid && order.avoid.length > 0) {
+    const avoidNames = order.avoid.map((id) => INGREDIENT_MAP[id]?.name || id).join('、');
+    parts.push('不要' + avoidNames);
+  } else if (order.spice === 0) {
+    parts.push('不加辣');
+  }
+  return parts.join('，') + '！';
+}
+
+// 订单分步 reveal 列表：先主诉求 → 辣度/忌口（红叉）→ 加菜 → 最后报单口语气泡（保证任意订单 ≥ 2 步）
+export function buildOrderRevealSteps(order) {
+  if (!order) {
+    return [
+      { kind: 'main', text: '招牌原味', redCross: false },
+      { kind: 'callout', text: '老板，来碗招牌螺蛳粉！', redCross: false },
+    ];
+  }
+  const steps = [];
+  const hasAvoid = Array.isArray(order.avoid) && order.avoid.length > 0;
+  const hasExtras = Array.isArray(order.extras) && order.extras.length > 0;
+  const spiceText = order.spice > 0 ? (SPICE_SHORT[order.spice] || (order.spice + '勺辣')) : '不加辣';
+
+  // 第 1 步：主诉求
+  if (hasAvoid || hasExtras) {
+    steps.push({
+      kind: 'main',
+      text: (hasExtras ? '加料螺蛳粉' : '招牌原味') + ' · ' + spiceText,
+      spice: order.spice,
+      redCross: false,
+    });
+  } else {
+    steps.push({
+      kind: 'main',
+      text: '招牌原味',
+      redCross: false,
+    });
+    // 无忌口无加菜的基础单，拆分辣度作为第 2 步，保证主需求 + 细项 + 报单严格分步
+    steps.push({
+      kind: 'spice',
+      text: spiceText,
+      spice: order.spice,
+      redCross: false,
+    });
+  }
+
+  // 忌口项（逐条带红叉）
+  for (const avoidId of (order.avoid || [])) {
+    const name = INGREDIENT_MAP[avoidId]?.name || avoidId;
+    steps.push({
+      kind: 'avoid',
+      itemId: avoidId,
+      text: '不要' + name,
+      redCross: true,
+    });
+  }
+
+  // 加菜项（逐条展示）
+  for (const extraId of (order.extras || [])) {
+    const name = INGREDIENT_MAP[extraId]?.name || extraId;
+    steps.push({
+      kind: 'extra',
+      itemId: extraId,
+      text: '加' + name,
+      redCross: false,
+    });
+  }
+
+  // 最后一句：顾客报单口语气泡
+  steps.push({
+    kind: 'callout',
+    text: buildOrderCalloutText(order),
+    redCross: false,
+  });
+
+  return steps;
+}
+
 // 第 1 关串行教学 5 单渐进序列：每单只新增一种复杂度，每完成一单解锁一味新配料
 export const TUTORIAL_ORDER_SEQUENCE = [
   {
@@ -393,6 +559,13 @@ export function createKitchen(options = {}) {
 
   const state = {
     phase: 'playing', // playing | settlement
+    stage: options.introSeen ? 'customer_walk_in' : 'intro', // intro | customer_walk_in | order_reveal | cookable
+    introSeen: Boolean(options.introSeen),
+    introStep: 0,
+    introPlayCount: 0,
+    stageHistory: [],
+    levelCustomerSeq: 0,
+    activeEntranceCustomerId: null,
     level: 1,
     levelTitle: '',
     isTutorial: true,
@@ -643,6 +816,10 @@ export function createKitchen(options = {}) {
         state.timerVisible = false;
       }
     }
+    const seq = ++state.levelCustomerSeq;
+    const timing = getCustomerEntranceTiming(state.level, seq);
+    const revealSteps = buildOrderRevealSteps(order);
+    const isQueuedInIntro = state.stage === 'intro';
     const customer = {
       id,
       name: PATRON_NAMES[(id - 1) % PATRON_NAMES.length],
@@ -650,10 +827,155 @@ export function createKitchen(options = {}) {
       patience: cfg.patience,
       maxPatience: cfg.patience,
       order,
+      entrance: {
+        stage: isQueuedInIntro ? 'pending' : 'customer_walk_in',
+        walkDuration: timing.walkDuration,
+        walkElapsed: 0,
+        walkProgress: 0,
+        greetDelay: timing.greetDelay,
+        revealStepInterval: timing.revealStepInterval,
+        calloutHold: timing.calloutHold,
+        revealElapsed: 0,
+        revealSteps,
+        revealStep: 0,
+        revealTimestamps: [],
+        calloutText: buildOrderCalloutText(order),
+        calloutVisible: false,
+        calloutElapsed: 0,
+      },
     };
     state.customers.push(customer);
     if (state.selectedCustomerId === null) state.selectedCustomerId = customer.id;
+
+    // 当队列从无就绪客人迎来新客人（包含第 1-2 关全部单及每关首位客人）时，主状态机进入 customer_walk_in
+    const hasCookableCustomer = state.customers.some((c) => c.id !== customer.id && c.entrance?.stage === 'cookable');
+    const hasActivePot = state.pots.some((p) => p.unlocked && p.stage !== 'empty');
+    if (state.stage === 'cookable' && (state.queueCap === 1 || (!hasCookableCustomer && !hasActivePot))) {
+      state.activeEntranceCustomerId = customer.id;
+      transitionStage('customer_walk_in');
+    } else if ((state.stage === 'customer_walk_in' || state.stage === 'order_reveal') && !getCustomer(state.activeEntranceCustomerId)) {
+      state.activeEntranceCustomerId = customer.id;
+      state.stage = 'customer_walk_in';
+    } else if (state.stage === 'intro' && !getCustomer(state.activeEntranceCustomerId)) {
+      state.activeEntranceCustomerId = customer.id;
+    }
     return customer;
+  }
+
+  function transitionStage(nextStage) {
+    if (!STAGES.includes(nextStage)) {
+      return { ok: false, blocked: true, reason: 'unknown_stage', from: state.stage, to: nextStage };
+    }
+    const allowed = STAGE_TRANSITIONS[state.stage] || [];
+    if (!allowed.includes(nextStage)) {
+      return {
+        ok: false,
+        blocked: true,
+        reason: 'invalid_stage_transition',
+        from: state.stage,
+        to: nextStage,
+      };
+    }
+    state.stage = nextStage;
+    if (state.stageHistory.length >= 64) state.stageHistory.shift();
+    state.stageHistory.push(nextStage);
+
+    if (nextStage === 'customer_walk_in') {
+      for (const c of state.customers) {
+        if (c.entrance && c.entrance.stage === 'pending') {
+          c.entrance.stage = 'customer_walk_in';
+          c.entrance.walkElapsed = 0;
+          c.entrance.walkProgress = 0;
+        }
+      }
+      const target = getCustomer(state.activeEntranceCustomerId) || state.customers.find((c) => c.entrance && c.entrance.stage !== 'cookable') || state.customers[0];
+      if (target && target.entrance) {
+        state.activeEntranceCustomerId = target.id;
+        setNotice('新客人「' + target.name + '」走进店里了，先听听客人要什么…', 'info', 2.6);
+      }
+    } else if (nextStage === 'order_reveal') {
+      const target = getCustomer(state.activeEntranceCustomerId) || state.customers[0];
+      if (target && target.entrance) {
+        target.entrance.stage = 'order_reveal';
+        target.entrance.walkProgress = 1;
+        target.entrance.revealElapsed = 0;
+        setNotice(target.name + ' 正在点单，先听听客人要什么！', 'info', 2.6);
+      }
+    } else if (nextStage === 'cookable') {
+      const target = getCustomer(state.activeEntranceCustomerId);
+      if (target && target.entrance) {
+        target.entrance.stage = 'cookable';
+        target.entrance.walkProgress = 1;
+        target.entrance.revealStep = target.entrance.revealSteps.length;
+        target.entrance.calloutVisible = true;
+      }
+      state.activeEntranceCustomerId = null;
+      if (state.noticeTone === 'warn' && state.notice.includes('先听听客人')) {
+        state.noticeTimer = 0;
+        state.noticeTone = 'info';
+      }
+    }
+    return { ok: true, stage: state.stage };
+  }
+
+  function advanceIntro() {
+    if (state.stage !== 'intro') {
+      return { ok: false, reason: 'not_in_intro', stage: state.stage };
+    }
+    if (state.introStep < INTRO_STEPS.length - 1) {
+      state.introStep += 1;
+      return { ok: true, introStep: state.introStep, done: false, stage: state.stage };
+    }
+    state.introSeen = true;
+    const res = transitionStage('customer_walk_in');
+    return { ok: res.ok, introStep: state.introStep, done: true, stage: state.stage };
+  }
+
+  function skipIntro() {
+    if (state.stage !== 'intro') {
+      return { ok: false, reason: 'not_in_intro', stage: state.stage };
+    }
+    state.introSeen = true;
+    state.introStep = INTRO_STEPS.length - 1;
+    const res = transitionStage('customer_walk_in');
+    return { ok: res.ok, skipped: true, stage: state.stage };
+  }
+
+  function enterDetailScene() {
+    if (!state.introSeen && state.stage !== 'intro' && state.phase === 'playing') {
+      state.stage = 'intro';
+      state.introStep = 0;
+      state.introPlayCount += 1;
+      state.stageHistory.push('intro');
+    }
+    return {
+      stage: state.stage,
+      introSeen: state.introSeen,
+      introPlayCount: state.introPlayCount,
+    };
+  }
+
+  function canCook() {
+    return state.phase === 'playing' && state.stage === 'cookable';
+  }
+
+  function checkCookable(actionName) {
+    if (state.phase !== 'playing') return { ok: false, blocked: true, reason: 'not_playing' };
+    if (state.stage !== 'cookable') {
+      const msg = state.stage === 'intro'
+        ? '请先看完主厨开场介绍（或点跳过）！'
+        : '先听听客人要什么！';
+      setNotice(msg, 'warn', 2.2);
+      return {
+        ok: false,
+        blocked: true,
+        reason: 'stage_blocked',
+        stage: state.stage,
+        action: actionName,
+        message: msg,
+      };
+    }
+    return null;
   }
 
   function getCustomer(customerId) {
@@ -712,6 +1034,8 @@ export function createKitchen(options = {}) {
     state.customers = [];
     state.selectedCustomerId = null;
     state.nextCustomerId = 1;
+    state.levelCustomerSeq = 0;
+    state.activeEntranceCustomerId = null;
     state.blockedIngredientId = null;
     state.blockedFlashTimer = 0;
     state.popups = [];
@@ -721,6 +1045,15 @@ export function createKitchen(options = {}) {
     }
     state.selectedPotId = 0;
     state.explicitPotSelected = false;
+    if (!state.introSeen) {
+      state.stage = 'intro';
+      state.introStep = 0;
+      state.introPlayCount += 1;
+      state.stageHistory = ['intro'];
+    } else {
+      state.stage = 'customer_walk_in';
+      state.stageHistory = ['customer_walk_in'];
+    }
     spawnCustomer();
     state.autoSpawnedCount = 1;
     setNotice(noticeText, noticeTone, noticeDuration);
@@ -1091,11 +1424,13 @@ export function createKitchen(options = {}) {
         .filter((p) => p.unlocked && p.stage !== 'empty' && p.stage !== 'spoiled' && p.stage !== 'burnt' && p.targetCustomerId)
         .map((p) => p.targetCustomerId)
     );
+    const readyCustomers = state.customers.filter((c) => !c.entrance || c.entrance.stage === 'cookable');
+    const pool = readyCustomers.length > 0 ? readyCustomers : state.customers;
     const selected = getCustomer(state.selectedCustomerId);
-    if (selected && !busyIds.has(selected.id)) return selected;
-    const unbound = state.customers.find((c) => !busyIds.has(c.id));
+    if (selected && pool.includes(selected) && !busyIds.has(selected.id)) return selected;
+    const unbound = pool.find((c) => !busyIds.has(c.id));
     if (unbound) return unbound;
-    return selected || state.customers[0] || spawnCustomer();
+    return (selected && pool.includes(selected) ? selected : null) || pool[0] || spawnCustomer();
   }
 
   function getPotOrFail(potId) {
@@ -1107,7 +1442,8 @@ export function createKitchen(options = {}) {
   }
 
   function addWater(potId) {
-    if (state.phase !== 'playing') return { ok: false, reason: 'not_playing' };
+    const blocked = checkCookable('addWater');
+    if (blocked) return blocked;
     const autoMode = potId === undefined || potId === null;
     let pot = null;
     if (autoMode) {
@@ -1154,7 +1490,8 @@ export function createKitchen(options = {}) {
   }
 
   function addNoodles(potId) {
-    if (state.phase !== 'playing') return { ok: false, reason: 'not_playing' };
+    const blocked = checkCookable('addNoodles');
+    if (blocked) return blocked;
     const autoMode = potId === undefined || potId === null;
     let pot = null;
     if (autoMode) {
@@ -1200,7 +1537,8 @@ export function createKitchen(options = {}) {
   }
 
   function addIngredient(ingredientId, potId) {
-    if (state.phase !== 'playing') return { ok: false, reason: 'not_playing' };
+    const blocked = checkCookable('addIngredient');
+    if (blocked) return blocked;
     const item = INGREDIENT_MAP[ingredientId];
     if (!item) return { ok: false, reason: 'unknown_ingredient' };
 
@@ -1455,7 +1793,8 @@ export function createKitchen(options = {}) {
   }
 
   function startCook(potId) {
-    if (state.phase !== 'playing') return { ok: false, reason: 'not_playing' };
+    const blocked = checkCookable('startCook');
+    if (blocked) return blocked;
     const autoMode = potId === undefined || potId === null;
     let pot = null;
     if (autoMode) {
@@ -1518,7 +1857,8 @@ export function createKitchen(options = {}) {
   }
 
   function servePot(potId, customerId = null) {
-    if (state.phase !== 'playing') return { ok: false, reason: 'not_playing' };
+    const blocked = checkCookable('servePot');
+    if (blocked) return blocked;
     const autoMode = potId === undefined || potId === null;
     let pot = null;
     if (autoMode) {
@@ -1610,7 +1950,8 @@ export function createKitchen(options = {}) {
   }
 
   function trashPot(potId) {
-    if (state.phase !== 'playing') return { ok: false, reason: 'not_playing' };
+    const blocked = checkCookable('trashPot');
+    if (blocked) return blocked;
     const autoMode = potId === undefined || potId === null;
     let pot = null;
     if (autoMode) {
@@ -1646,6 +1987,49 @@ export function createKitchen(options = {}) {
     return { ok: true, loss: TRASH_LOSS, coins: state.coins, failed: Boolean(state.settlement?.failed) };
   }
 
+  function advanceCustomerEntrance(customer, dt) {
+    const ent = customer?.entrance;
+    if (!ent || ent.stage === 'cookable' || ent.stage === 'pending') return;
+    if (ent.stage === 'customer_walk_in') {
+      ent.walkElapsed = +(ent.walkElapsed + dt).toFixed(4);
+      ent.walkProgress = Math.min(1, ent.walkElapsed / Math.max(0.05, ent.walkDuration));
+      if (ent.walkProgress >= 1) {
+        ent.stage = 'order_reveal';
+        ent.revealElapsed = 0;
+        if (state.stage === 'customer_walk_in' && state.activeEntranceCustomerId === customer.id) {
+          transitionStage('order_reveal');
+        }
+      }
+      return;
+    }
+    if (ent.stage === 'order_reveal') {
+      ent.revealElapsed = +(ent.revealElapsed + dt).toFixed(4);
+      if (ent.revealStep < ent.revealSteps.length) {
+        const prevStamp = ent.revealTimestamps.length > 0
+          ? ent.revealTimestamps[ent.revealTimestamps.length - 1]
+          : null;
+        const nextDue = prevStamp === null ? ent.greetDelay : (prevStamp + ent.revealStepInterval);
+        if (ent.revealElapsed + 1e-6 >= nextDue) {
+          const stepObj = ent.revealSteps[ent.revealStep];
+          ent.revealTimestamps.push(ent.revealElapsed);
+          ent.revealStep += 1;
+          if (stepObj && stepObj.kind === 'callout') {
+            ent.calloutVisible = true;
+            ent.calloutElapsed = 0;
+          }
+        }
+      } else {
+        ent.calloutElapsed = +(ent.calloutElapsed + dt).toFixed(4);
+        if (ent.calloutElapsed + 1e-6 >= ent.calloutHold) {
+          ent.stage = 'cookable';
+          if (state.stage === 'order_reveal' && state.activeEntranceCustomerId === customer.id) {
+            transitionStage('cookable');
+          }
+        }
+      }
+    }
+  }
+
   function tick(rawDt) {
     const dt = Math.max(0, Math.min(0.25, rawDt));
     if (state.noticeTimer > 0) state.noticeTimer = Math.max(0, state.noticeTimer - dt);
@@ -1656,15 +2040,25 @@ export function createKitchen(options = {}) {
     if (state.transitionBannerTimer > 0) {
       state.transitionBannerTimer = Math.max(0, state.transitionBannerTimer - dt);
     }
-    if (state.timerIntroBannerTimer > 0) {
-      state.timerIntroBannerTimer = Math.max(0, state.timerIntroBannerTimer - dt);
-    }
     for (let i = state.popups.length - 1; i >= 0; i--) {
       state.popups[i].t += dt;
       if (state.popups[i].t >= 1.1) state.popups.splice(i, 1);
     }
 
     if (state.phase !== 'playing') return;
+
+    // 演出阶段（intro / customer_walk_in / order_reveal）绝不消耗任何倒计时与顾客耐心
+    if (state.stage === 'intro') return;
+
+    for (const c of state.customers) {
+      advanceCustomerEntrance(c, dt);
+    }
+
+    if (state.stage !== 'cookable') return;
+
+    if (state.timerIntroBannerTimer > 0) {
+      state.timerIntroBannerTimer = Math.max(0, state.timerIntroBannerTimer - dt);
+    }
 
     // 倒计时渐进引入：教学关第 1、2 单不计时也不触发超时；第 3 单起及正式关正常倒计时
     if (state.timerVisible) {
@@ -1706,10 +2100,11 @@ export function createKitchen(options = {}) {
       }
     }
 
-    // 更新顾客耐心与超时离店（未引入倒计时的教学单不扣耐心、不触发超时事件）
+    // 更新顾客耐心与超时离店（未引入倒计时的教学单、或尚未完成入店演出的客人不扣耐心）
     if (state.timerVisible) {
       for (let i = state.customers.length - 1; i >= 0; i--) {
         const c = state.customers[i];
+        if (c.entrance && c.entrance.stage !== 'cookable') continue;
         c.patience -= dt;
         if (c.patience <= 0) {
           state.customers.splice(i, 1);
@@ -1773,9 +2168,9 @@ export function createKitchen(options = {}) {
     }
   }
 
-  // 第 1 关教学关分步引导（每步聚光高亮实物 + 大字气泡短句 + 持续轻微抖动）
+  // 第 1 关教学关分步引导（每步聚光高亮实物 + 大字气泡短句 + 持续轻微抖动；演出期隐藏）
   function getTutorialGuide() {
-    if (state.phase !== 'playing' || !state.isTutorial || state.level !== 1) return null;
+    if (state.phase !== 'playing' || state.stage !== 'cookable' || !state.isTutorial || state.level !== 1) return null;
     const orderNum = state.tutorialOrderNumber || (state.servedCount + 1);
     const unlocked = state.pots.filter((p) => p.unlocked);
     const boiling = unlocked.find((p) => p.stage === 'boiling');
@@ -2019,6 +2414,7 @@ export function createKitchen(options = {}) {
       unlockedIngredients: failed ? [...state.shiftStartUnlockedIngredients] : [...state.unlockedIngredients],
       level: state.level,
       bestRevenue: state.bestRevenue,
+      introSeen: Boolean(state.introSeen),
     };
   }
 
@@ -2029,6 +2425,12 @@ export function createKitchen(options = {}) {
       throw new Error('无效锅数');
     }
     if (!Number.isSafeInteger(data.level) || data.level < 1) throw new Error('无效关卡');
+    if (data.introSeen === true) {
+      state.introSeen = true;
+      if (state.stage === 'intro') {
+        transitionStage('customer_walk_in');
+      }
+    }
     if (data.coins > state.coins) {
       state.coins = data.coins;
       if (state.phase === 'playing' && state.levelRevenue === 0 && state.levelLoss === 0) {
@@ -2073,6 +2475,11 @@ export function createKitchen(options = {}) {
 
   return {
     state,
+    transitionStage,
+    advanceIntro,
+    skipIntro,
+    enterDetailScene,
+    canCook,
     startLevel,
     startNextLevel,
     retryLevel,

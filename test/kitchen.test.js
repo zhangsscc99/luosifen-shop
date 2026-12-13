@@ -24,10 +24,16 @@ import {
   DEFAULT_LEVELS,
   TUTORIAL_ORDER_SEQUENCE,
   TUTORIAL_TIMER_INTRO_KEY,
+  STAGES,
+  INTRO_STEPS,
+  PRESENTATION_CONFIG,
+  getCustomerEntranceTiming,
 } from '../kitchen.js';
 import { readFileSync } from 'node:fs';
-import { GUIDE_BUBBLE_STYLE, contrastRatio, computeGuideBubble, getGuideWiggleTransform } from '../shop.js';
-import { detailLayout, FALLBACK_DETAIL } from '../layout.js';
+import { GUIDE_BUBBLE_STYLE, SPOTLIGHT_STYLE, contrastRatio, computeGuideBubble, getGuideWiggleTransform } from '../shop.js';
+import { detailLayout, FALLBACK_DETAIL, MIN_HIT } from '../layout.js';
+import { getCustomerDrawPose } from '../patrons.js';
+import { rectInsideBox } from '../tap.js';
 
 const ALL_INGREDIENT_IDS = INGREDIENTS.map((i) => i.id);
 
@@ -55,7 +61,15 @@ function makeFixedOrder(overrides = {}) {
   };
 }
 
+function advanceToCookable(k) {
+  if (k.state.stage === 'intro') k.skipIntro();
+  for (let i = 0; i < 80 && k.state.stage !== 'cookable'; i++) {
+    k.tick(0.1);
+  }
+}
+
 function cookOrderToBoiling(k, potId, order) {
+  advanceToCookable(k);
   assert.equal(k.addWater(potId).ok, true);
   assert.equal(k.addNoodles(potId).ok, true);
   for (const b of order.baseRequired) {
@@ -123,9 +137,11 @@ test('开局 2 锅、上限 6 锅、买锅扣金币且金币不足时拦截', ()
 
 test('加料顺序：正确顺序可推进，错序/跳步被拦截', () => {
   const k = createKitchen({ rng: makeRng(2), unlockedIngredients: ALL_INGREDIENT_IDS });
+  advanceToCookable(k);
   k.state.customers = [];
   const order = makeFixedOrder({ spice: 2, avoid: ['cong'], extras: ['zhujiao'] });
   const c = k.spawnCustomer(order);
+  advanceToCookable(k);
   k.selectCustomer(c.id);
 
   // 空锅不能直接加粉、加料或开煮
@@ -181,6 +197,7 @@ test('辣度勺数映射：微辣 1 / 中辣 2 / 重辣 3，写错勺数判该�
 
     // 超勺数立即判做错（spoiled）
     const c2 = k.spawnCustomer(order);
+    advanceToCookable(k);
     k.selectCustomer(c2.id);
     k.addWater(0);
     k.addNoodles(0);
@@ -198,9 +215,11 @@ test('辣度勺数映射：微辣 1 / 中辣 2 / 重辣 3，写错勺数判该�
 
   // 少加勺数点开火煮也判做错（中辣 2 勺只加 1 勺）
   const kUnder = createKitchen({ rng: makeRng(99), unlockedIngredients: ALL_INGREDIENT_IDS });
+  advanceToCookable(kUnder);
   kUnder.state.customers = [];
   const order2 = makeFixedOrder({ spice: 2, avoid: ['cong'], extras: ['yazhang'] });
   const cUnder = kUnder.spawnCustomer(order2);
+  advanceToCookable(kUnder);
   kUnder.selectCustomer(cUnder.id);
   kUnder.addWater(0);
   kUnder.addNoodles(0);
@@ -219,10 +238,12 @@ test('教学关（1~2关）忌口键禁用+红叉警示且点击不加料，辣�
   for (const tutorialLvl of [1, 2]) {
     for (const avoidItem of ['cong', 'xiangcai', 'suansun', 'huasheng', 'muer']) {
       const k = createKitchen({ rng: makeRng(20 + tutorialLvl), initialLevel: tutorialLvl, unlockedIngredients: ALL_INGREDIENT_IDS });
+      advanceToCookable(k);
       assert.equal(k.isTutorialLevel(), true);
       k.state.customers = [];
       const order = makeFixedOrder({ spice: 2, avoid: [avoidItem], extras: ['qingcai'] });
       const c = k.spawnCustomer(order);
+      advanceToCookable(k);
       k.selectCustomer(c.id);
 
       // 教学关：忌口键为禁用+警示态，辣椒油提示目标勺数
@@ -283,12 +304,14 @@ test('教学关（1~2关）忌口键禁用+红叉警示且点击不加料，辣�
 test('正式关（≥3关）无任何提示：同一忌口键恢复正常态可加料，加错判做错→只能丢垃圾桶+扣金币', () => {
   for (const avoidItem of ['cong', 'xiangcai', 'suansun', 'huasheng', 'muer']) {
     const k = createKitchen({ rng: makeRng(20), initialLevel: TUTORIAL_LEVELS + 1, unlockedIngredients: ALL_INGREDIENT_IDS });
+    advanceToCookable(k);
     assert.equal(k.isTutorialLevel(), false);
     k.state.shiftStartCoins = 100;
     k.state.coins = 100;
     k.state.customers = [];
     const order = makeFixedOrder({ spice: 3, avoid: [avoidItem], extras: ['qingcai'] });
     const c = k.spawnCustomer(order);
+    advanceToCookable(k);
     k.selectCustomer(c.id);
 
     // 正式关无任何按钮提示：忌口按钮恢复正常态、无待加高亮、辣油不提示目标勺数
@@ -381,6 +404,7 @@ test('做错即扣金币：丢垃圾桶、糊锅、顾客耐心耗尽离店全�
 
   // 4. 顾客耐心耗尽气走 -> 扣 LEAVE_LOSS
   const cLeave = k.state.customers[0] || k.spawnCustomer(order1);
+  advanceToCookable(k);
   assert.ok(cLeave);
   cLeave.patience = 0.1;
   const beforeLeave = k.state.coins;
@@ -415,6 +439,7 @@ test('经营失败（连续失误/损失超上限/未达标）出现重闯本关
   for (let i = 0; i < MAX_CONSECUTIVE_FAILS; i++) {
     const ord = makeFixedOrder({ spice: 2, avoid: ['xiangcai'], extras: ['zhujiao'] });
     const cust = k.spawnCustomer(ord);
+    advanceToCookable(k);
     k.selectCustomer(cust.id);
     k.addWater(0);
     k.addNoodles(0);
@@ -470,15 +495,18 @@ test('经营失败（连续失误/损失超上限/未达标）出现重闯本关
   assert.equal(k.state.timeLeft, k.state.duration);
   assert.equal(k.state.pots.every((p) => p.stage === 'empty'), true);
   assert.equal(k.state.customers.length, 1);
+  advanceToCookable(k);
   assert.equal(k.addWater(0).ok, true);
 
   // 场景 B：非连续失误但本关损失达上限（第 3 关 maxLoss = 36）同样判经营失败
   const kLoss = createKitchen({ rng: makeRng(77), initialLevel: 3, unlockedIngredients: ALL_INGREDIENT_IDS });
+  advanceToCookable(kLoss);
   kLoss.state.customers = [];
   for (let i = 0; i < 3; i++) {
     // 每失误 1 次就交付 1 单打断连错计数，测试纯损失上限触发
     const oBad = makeFixedOrder({ spice: 1, avoid: ['cong'], extras: ['ludan'] });
     const cBad = kLoss.spawnCustomer(oBad);
+    advanceToCookable(kLoss);
     kLoss.selectCustomer(cBad.id);
     kLoss.addWater(0);
     kLoss.addNoodles(0);
@@ -498,6 +526,7 @@ test('经营失败（连续失误/损失超上限/未达标）出现重闯本关
 
   // 场景 C：打烊时间到但未完成达标单数/净赚，判经营失败且无法跳过
   const kIdle = createKitchen({ rng: makeRng(88), initialLevel: 3 });
+  advanceToCookable(kIdle);
   kIdle.state.timeLeft = 0.05;
   kIdle.tick(0.2);
   assert.equal(kIdle.state.phase, 'settlement');
@@ -509,6 +538,7 @@ test('经营失败（连续失误/损失超上限/未达标）出现重闯本关
 test('顾客随机出现与排队上限、耐心耗尽离店、状态复位不死锁', () => {
   // 正式关（第3关）支持多客排队上限 MAX_QUEUE=3 与完整耐心倒计时离店（教学关按 BRIEF-v4 为 queueCap=1 串行）
   const k = createKitchen({ rng: makeRng(40), initialLevel: 3 });
+  advanceToCookable(k);
   assert.equal(k.state.customers.length, 1);
 
   // 推进时间让顾客排队到上限，确认超过 MAX_QUEUE 不再来客
@@ -552,6 +582,7 @@ test('关卡结算对账（收入-损失=净赚，与逐单累加一致）、结
   // 加错顾客没点的加菜并丢垃圾桶
   const o3 = makeFixedOrder({ spice: 1, avoid: ['cong'], extras: ['qingcai'] });
   const c3 = k.spawnCustomer(o3);
+  advanceToCookable(k);
   k.selectCustomer(c3.id);
   k.addWater(0);
   k.addNoodles(0);
@@ -597,6 +628,7 @@ test('关卡结算对账（收入-损失=净赚，与逐单累加一致）、结
   assert.equal(k.state.potsUnlocked, 3);
   assert.equal(k.state.pots.every((p) => p.stage === 'empty'), true);
   assert.equal(k.state.customers.length, 1);
+  advanceToCookable(k);
   assert.equal(k.addWater(0).ok, true);
   assert.equal(k.addNoodles(0).ok, true);
 });
@@ -624,6 +656,7 @@ test('第 1 关可加配料数 ≤6 且无锁定碟可加，未解锁碟点击�
 
   // 所有未解锁碟子处于锁定态、显示解锁价格，且无论锅在何阶段点击加料均被拦截
   assert.equal(LOCKED_INGREDIENTS.length, INGREDIENTS.length - unlocked.length);
+  advanceToCookable(k);
   k.addWater(0);
   k.addNoodles(0);
   for (const item of LOCKED_INGREDIENTS) {
@@ -706,7 +739,7 @@ test('配料解锁：金币不足拦截、解锁扣钱且本关立即可用、�
   assert.equal(kReal.servePot(0, cVeg.id).ok, true);
 
   // 通关进入下一关后永久保留解锁状态，且云存档可恢复（等待第 3 单到场激活倒计时后打烊）
-  for (let i = 0; i < 10 && !kReal.state.timerVisible; i++) kReal.tick(0.1);
+  for (let i = 0; i < 40 && (!kReal.state.timerVisible || kReal.state.stage !== 'cookable'); i++) kReal.tick(0.1);
   kReal.state.timeLeft = 0.05;
   kReal.tick(0.2);
   assert.equal(kReal.state.phase, 'settlement');
@@ -722,6 +755,7 @@ test('配料解锁：金币不足拦截、解锁扣钱且本关立即可用、�
 
   // 4. 本关内解锁后若本关经营失败，重闯时一并回滚金币与本关新解锁配料（防白嫖）
   const kFail = createKitchen({ rng: makeRng(205), initialLevel: 3 });
+  advanceToCookable(kFail);
   kFail.state.shiftStartCoins = 100;
   kFail.state.coins = 100;
   assert.equal(kFail.unlockIngredient('ludan').ok, true);
@@ -832,6 +866,7 @@ test('关卡 1→N 可用配料集合单调不减，且全解锁+全买锅经济
       k.tick(0.2);
       assert.equal(k.state.settlement.passed, true);
       assert.equal(k.startNextLevel().ok, true);
+      advanceToCookable(k);
     }
   }
   assert.equal(prevSet.size, INGREDIENTS.length, '推进至第 5 关时应已解锁全部 13 样配料');
@@ -884,6 +919,7 @@ test('BRIEF-v3 第 1 关教学关：时限 ≥2×最优路径（最优路径 ≤
 
   // 1. 验证第 1 关分步引导完整走通：加汤 → 加粉 → 按序配料 → 辣油 → 开火 → 沸腾 → 出餐
   const k = createKitchen({ rng: makeRng(502), initialLevel: 1 });
+  advanceToCookable(k);
   k.state.customers = [];
   const ord = {
     spice: 1,
@@ -894,6 +930,7 @@ test('BRIEF-v3 第 1 关教学关：时限 ≥2×最优路径（最优路径 ≤
     reward: BASE_PRICE,
   };
   const c = k.spawnCustomer(ord);
+  advanceToCookable(k);
   k.selectCustomer(c.id);
 
   assert.equal(k.getTutorialGuide().step, 'water');
@@ -930,6 +967,7 @@ test('BRIEF-v3 第 1 关教学关：时限 ≥2×最优路径（最优路径 ≤
 
   // 2. 验证第 1 关无失败惩罚：即使进入计时阶段后时间耗尽 0 单或多次失误也不会判经营失败
   const kNoFail = createKitchen({ rng: makeRng(503), initialLevel: 1 });
+  advanceToCookable(kNoFail);
   kNoFail.state.timerVisible = true;
   kNoFail.state.timeLeft = 0.05;
   kNoFail.tick(0.2);
@@ -941,11 +979,13 @@ test('BRIEF-v3 第 1 关教学关：时限 ≥2×最优路径（最优路径 ≤
 test('BRIEF-v3 点料自动派锅：连点汤水派两锅、米粉落唯一待粉锅、无匹配拦截、先点锅兜底与忌口校验', () => {
   // 正式关多客场景测试双锅自动派锅
   const k = createKitchen({ rng: makeRng(601), initialLevel: 3, unlockedIngredients: ALL_INGREDIENT_IDS });
+  advanceToCookable(k);
   k.state.customers = [];
   const o1 = makeFixedOrder({ spice: 1, avoid: ['cong'], extras: ['qingcai'] });
   const o2 = makeFixedOrder({ spice: 2, avoid: ['xiangcai'], extras: ['ludan'] });
   k.spawnCustomer(o1);
   k.spawnCustomer(o2);
+  advanceToCookable(k);
 
   // 1. 不先点锅，连点两次「加汤水」：0 号空锅与 1 号空锅各加一次并设为当前锅
   const w1 = k.addWater();
@@ -999,6 +1039,7 @@ test('BRIEF-v3 点料自动派锅：连点汤水派两锅、米粉落唯一待�
 
   // 4. 保留「先点锅再点料」作为精确操作兜底
   const kPin = createKitchen({ rng: makeRng(602), unlockedIngredients: ALL_INGREDIENT_IDS });
+  advanceToCookable(kPin);
   assert.equal(kPin.selectPot(1).ok, true);
   const pinnedWater = kPin.addWater();
   assert.equal(pinnedWater.ok, true);
@@ -1006,9 +1047,11 @@ test('BRIEF-v3 点料自动派锅：连点汤水派两锅、米粉落唯一待�
 
   // 5. 自动派锅严格遵守正式关忌口校验（第 3 关点唯一锅的忌口仍判做错）
   const kFormal = createKitchen({ rng: makeRng(603), initialLevel: 3, unlockedIngredients: ALL_INGREDIENT_IDS });
+  advanceToCookable(kFormal);
   kFormal.state.customers = [];
   const oAvoid = makeFixedOrder({ spice: 1, avoid: ['suansun'], extras: ['qingcai'] });
   kFormal.spawnCustomer(oAvoid);
+  advanceToCookable(kFormal);
   assert.equal(kFormal.addWater().ok, true);
   assert.equal(kFormal.addNoodles().ok, true);
   const badRes = kFormal.addIngredient('suansun');
@@ -1020,6 +1063,7 @@ test('BRIEF-v3 点料自动派锅：连点汤水派两锅、米粉落唯一待�
 test('BRIEF-v3 点料自动派锅随机压力测试：500 次零错配', () => {
   const rng = makeRng(20261213);
   const k = createKitchen({ rng, initialLevel: 3, unlockedIngredients: ALL_INGREDIENT_IDS });
+  advanceToCookable(k);
   k.state.potsUnlocked = MAX_POTS;
   k.state.shiftStartPotsUnlocked = MAX_POTS;
   for (let i = 0; i < MAX_POTS; i++) k.state.pots[i].unlocked = true;
@@ -1030,6 +1074,10 @@ test('BRIEF-v3 点料自动派锅随机压力测试：500 次零错配', () => {
   for (let trial = 0; trial < 500; trial++) {
     while (k.state.customers.length < 3) {
       if (!k.spawnCustomer()) break;
+    }
+    advanceToCookable(k);
+    for (const c of k.state.customers) {
+      if (c.entrance) c.entrance.stage = 'cookable';
     }
     // 防止压测中途超时/糊锅/顾客气走进入结算，专注检验 500 次自动派锅本身
     k.state.timeLeft = 60;
@@ -1262,6 +1310,7 @@ test('BRIEF-v4 串行教学关：queueCap=1 300步任意时刻≤1客、5单渐�
 
   // 3. 教学关多次做错（连续丢垃圾桶 4 次 + 损失超限）也不触发失败重闯
   const kMistake = createKitchen({ rng: makeRng(4003), initialLevel: 1 });
+  advanceToCookable(kMistake);
   for (let i = 0; i < 4; i++) {
     kMistake.addWater(0);
     kMistake.trashPot(0);
@@ -1320,8 +1369,9 @@ test('BRIEF-v4 倒计时渐进引入：第1、2单隐藏不计时且300步无超
     `第 3 单计时时限 ${k.state.firstTimedOrderLimit}s 必须 ≥ 单份最优耗时×3 (${(singleSec * 3).toFixed(2)}s)`
   );
 
-  // 第 3 单计时真实生效（时间与耐心开始正常递减）
+  // 第 3 单演出结束后，计时真实生效（时间与耐心开始正常递减）
   const c3 = k.state.customers[0];
+  advanceToCookable(k);
   k.tick(0.2);
   assert.ok(k.state.timeLeft < initTime, '第 3 单激活后关卡倒计时应开始递减');
   assert.ok(c3.patience < c3.maxPatience, '第 3 单激活后顾客耐心应开始递减');
@@ -1368,4 +1418,178 @@ test('BRIEF-v4 教学引导绘制参数：气泡字号≥屏宽×0.06、对比�
     const dist = Math.hypot(b.tx - a.tx, b.ty - a.ty);
     assert.ok(dist >= 4.0, `相位 t=${t0.toFixed(3)} 间隔 120ms 抖动位移过小: ${dist.toFixed(2)}`);
   }
+});
+
+test('BRIEF-v5 状态机与开场介绍：初始阶段是 intro、禁止 intro 直跳 cookable、intro 只播一次、跳过按钮 ≥88×88 在安全区内', () => {
+  assert.deepEqual(STAGES, ['intro', 'customer_walk_in', 'order_reveal', 'cookable']);
+  assert.ok(INTRO_STEPS.length >= 3 && INTRO_STEPS.length <= 5, '开场介绍应包含身份交代与3-4条玩法要点');
+
+  // 1. 初始阶段必须是 intro，不能直接跳到 cookable 或 order_reveal
+  const k = createKitchen({ rng: makeRng(5001), initialLevel: 1 });
+  assert.equal(k.state.stage, 'intro', '首次进入详情页初始阶段必须为 intro');
+  assert.equal(k.state.introPlayCount, 1);
+  assert.equal(k.state.introSeen, false);
+
+  const directCookable = k.transitionStage('cookable');
+  assert.equal(directCookable.ok, false, '禁止从 intro 直接跳到 cookable');
+  assert.equal(directCookable.reason, 'invalid_stage_transition');
+  assert.equal(k.state.stage, 'intro');
+
+  const directReveal = k.transitionStage('order_reveal');
+  assert.equal(directReveal.ok, false, '禁止从 intro 直接跳到 order_reveal');
+  assert.equal(k.state.stage, 'intro');
+
+  // intro 期间任何烹饪操作都返回拦截
+  assert.equal(k.addWater().blocked, true);
+  assert.equal(k.addNoodles().blocked, true);
+  assert.equal(k.addIngredient('suansun').blocked, true);
+  assert.equal(k.startCook().blocked, true);
+  assert.equal(k.servePot().blocked, true);
+
+  // 2. 跳过 intro 后进入 customer_walk_in（绝不直接进入 cookable）
+  const skipped = k.skipIntro();
+  assert.equal(skipped.ok, true);
+  assert.equal(k.state.introSeen, true);
+  assert.equal(k.state.stage, 'customer_walk_in', '跳过 intro 后必须进入 customer_walk_in，不得直接跳 cookable');
+
+  // 3. 再次进入详情页（同实例重进 / 下一关 / 重闯 / 云存档恢复）不再播 intro
+  const reenter = k.enterDetailScene();
+  assert.equal(reenter.introPlayCount, 1, '再次进入详情页不得重播 intro');
+  assert.notEqual(reenter.stage, 'intro');
+
+  const snap = k.snapshot();
+  assert.equal(snap.introSeen, true);
+  const kRestored = createKitchen({ rng: makeRng(5002) });
+  kRestored.restore(snap);
+  assert.equal(kRestored.state.introSeen, true);
+  assert.equal(kRestored.state.stage, 'customer_walk_in', '云档恢复 introSeen=true 后不再播 intro');
+  kRestored.enterDetailScene();
+  assert.notEqual(kRestored.state.stage, 'intro');
+
+  // 4. 逐条点「下一步」看完 intro 同样进入 customer_walk_in
+  const kWalkthrough = createKitchen({ rng: makeRng(5003), initialLevel: 1 });
+  assert.equal(kWalkthrough.state.stage, 'intro');
+  for (let i = 0; i < INTRO_STEPS.length - 1; i++) {
+    const r = kWalkthrough.advanceIntro();
+    assert.equal(r.ok, true);
+    assert.equal(r.done, false);
+    assert.equal(kWalkthrough.state.stage, 'intro');
+  }
+  const doneRes = kWalkthrough.advanceIntro();
+  assert.equal(doneRes.ok, true);
+  assert.equal(doneRes.done, true);
+  assert.equal(kWalkthrough.state.stage, 'customer_walk_in');
+
+  // 5. 跳过按钮命中区 ≥88×88 且在安全区内，气泡字号 ≥ 屏宽 0.06 且对比度 ≥ 4.5:1
+  const lay = detailLayout(FALLBACK_DETAIL);
+  assert.ok(lay.intro.skipBtn.w >= MIN_HIT && lay.intro.skipBtn.h >= MIN_HIT, '跳过按钮命中区必须 ≥ 88×88');
+  assert.ok(rectInsideBox(lay.intro.skipBtn, FALLBACK_DETAIL), '跳过按钮必须严格落在 safeArea 内');
+  assert.ok(GUIDE_BUBBLE_STYLE.introFontSize >= 720 * 0.06, '开场大字气泡字号必须 ≥ 屏宽×0.06');
+  assert.ok(contrastRatio(GUIDE_BUBBLE_STYLE.textColor, GUIDE_BUBBLE_STYLE.bgColor) >= 4.5);
+  assert.ok(SPOTLIGHT_STYLE.fullScreenScrimAlpha >= 0.7 && SPOTLIGHT_STYLE.minLumRatio >= 1.6);
+});
+
+test('BRIEF-v5 客人入店过场与订单分步 reveal：位移≥屏宽20%、时长≥0.6s、分步≥2且间隔≥150ms、期间操作全拦截且不耗计时', () => {
+  const lay = detailLayout(FALLBACK_DETAIL);
+  const designW = 720;
+
+  // 1. 校验各关与各顺序客人的入店时长规则：第 1 关完整（0.8-1.5s），后续缩短但全部 ≥ 0.6s
+  const l1First = getCustomerEntranceTiming(1, 1);
+  const l1Second = getCustomerEntranceTiming(1, 2);
+  const l3First = getCustomerEntranceTiming(3, 1);
+  const l3Second = getCustomerEntranceTiming(3, 2);
+  assert.ok(l1First.walkDuration >= 0.8 && l1First.walkDuration <= 1.5, '第1关首客入店时长应在 0.8-1.5s');
+  assert.ok(l1Second.walkDuration >= 0.8 && l1Second.walkDuration <= 1.5, '第1关后续客人入店时长应在 0.8-1.5s');
+  assert.ok(l3First.walkDuration >= 0.6 && l3First.walkDuration < l1First.walkDuration, '后续关卡可缩短但不得低于 0.6s');
+  assert.ok(l3Second.walkDuration >= 0.6 && l3Second.walkDuration <= l3First.walkDuration, '后续关卡第2位客人可缩短且 ≥ 0.6s');
+  for (const cfg of Object.values(PRESENTATION_CONFIG)) {
+    assert.ok(cfg.walkDuration >= 0.6, '所有演出配置 walkDuration 必须 ≥ 0.6s');
+    assert.ok(cfg.revealStepInterval >= 0.15, '所有演出配置 revealStepInterval 必须 ≥ 150ms');
+  }
+
+  // 2. 用带忌口 + 加菜的第 3 关完整验证：walk-in 位移/时长、分步 reveal、操作全拦截、计时零消耗
+  const k = createKitchen({ rng: makeRng(5010), initialLevel: 3, unlockedIngredients: ALL_INGREDIENT_IDS });
+  const initTime = k.state.timeLeft;
+  assert.equal(k.state.stage, 'intro');
+  k.tick(0.25);
+  k.tick(0.25);
+  assert.equal(k.state.timeLeft, initTime, 'intro 期间绝不可消耗倒计时');
+
+  // 跳过 intro → 进入 customer_walk_in
+  k.skipIntro();
+  assert.equal(k.state.stage, 'customer_walk_in');
+  const c = k.state.customers[0];
+  const initPatience = c.patience;
+  const poseStart = getCustomerDrawPose(c, lay.customers[0], designW);
+  assert.ok(poseStart.x >= designW, `walk-in 起点应在屏外 (≥${designW})，实际 ${poseStart.x}`);
+
+  // 模拟 walk-in 过程（步长 0.05s），确认时长 ≥ 0.6s、坐标持续向站位移动、期间操作全拦截、计时零消耗
+  let walkElapsed = 0;
+  let lastX = poseStart.x;
+  let sawMidWalk = false;
+  while (k.state.stage === 'customer_walk_in' && walkElapsed < 3.0) {
+    k.tick(0.05);
+    walkElapsed = +(walkElapsed + 0.05).toFixed(4);
+    if (k.state.stage === 'customer_walk_in') {
+      const curPose = getCustomerDrawPose(c, lay.customers[0], designW);
+      assert.ok(curPose.x < lastX, 'walk-in 期间顾客坐标应持续向站位移动');
+      lastX = curPose.x;
+      sawMidWalk = true;
+      // 期间全部操作拦截
+      assert.equal(k.addWater().blocked, true);
+      assert.equal(k.addNoodles().blocked, true);
+      assert.equal(k.addIngredient('suansun').blocked, true);
+      assert.equal(k.startCook().blocked, true);
+      assert.equal(k.servePot().blocked, true);
+      assert.equal(k.state.timeLeft, initTime, 'walk-in 期间绝不可消耗关卡倒计时');
+      assert.equal(c.patience, initPatience, 'walk-in 期间绝不可消耗顾客耐心');
+    }
+  }
+  assert.equal(sawMidWalk, true);
+  assert.ok(walkElapsed >= 0.6, `walk-in 阶段实测时长 ${walkElapsed}s 必须 ≥ 0.6s`);
+  assert.equal(k.state.stage, 'order_reveal', 'walk-in 完成后必须进入 order_reveal');
+
+  const poseEnd = getCustomerDrawPose(c, lay.customers[0], designW);
+  const horizDisp = Math.abs(poseStart.x - poseEnd.x);
+  assert.ok(horizDisp >= designW * 0.20, `walk-in 水平位移 ${horizDisp.toFixed(1)} 必须 ≥ 屏宽20% (${designW * 0.20})`);
+  // 所有 4 个客位均满足水平位移 ≥ 屏宽 20%
+  for (const slot of lay.customers) {
+    const p = getCustomerDrawPose(c, slot, designW);
+    assert.ok(p.displacement >= designW * 0.20, `客位 ${slot.index} 水平位移不足屏宽20%`);
+  }
+
+  // 3. 模拟 order_reveal 分步揭示（步长 0.05s），验证每步间隔 ≥ 150ms、未完成时操作全拦截、计时零消耗
+  let revealGuard = 0;
+  let checkedBlockedMidReveal = false;
+  while (k.state.stage === 'order_reveal' && revealGuard < 100) {
+    k.tick(0.05);
+    revealGuard++;
+    if (k.state.stage === 'order_reveal') {
+      assert.equal(k.addWater().blocked, true, 'reveal 未完成时 addWater 必须拦截');
+      assert.equal(k.addNoodles().blocked, true, 'reveal 未完成时 addNoodles 必须拦截');
+      assert.equal(k.addIngredient('suansun').blocked, true, 'reveal 未完成时 addIngredient 必须拦截');
+      assert.equal(k.servePot().blocked, true, 'reveal 未完成时 servePot 必须拦截');
+      assert.equal(k.state.timeLeft, initTime, 'order_reveal 期间绝不可消耗关卡倒计时');
+      assert.equal(c.patience, initPatience, 'order_reveal 期间绝不可消耗顾客耐心');
+      checkedBlockedMidReveal = true;
+    }
+  }
+  assert.equal(checkedBlockedMidReveal, true);
+  assert.equal(k.state.stage, 'cookable', 'order_reveal 完成后必须进入 cookable');
+  assert.ok(c.entrance.revealSteps.length >= 2, '订单 reveal 必须 ≥ 2 步');
+  assert.equal(c.entrance.revealTimestamps.length, c.entrance.revealSteps.length);
+  for (let i = 1; i < c.entrance.revealTimestamps.length; i++) {
+    const gap = +(c.entrance.revealTimestamps[i] - c.entrance.revealTimestamps[i - 1]).toFixed(4);
+    assert.ok(gap >= 0.15 - 1e-6, `第 ${i} 步与第 ${i + 1} 步 reveal 间隔 ${gap}s 必须 ≥ 0.15s (150ms)`);
+  }
+  // 若订单含忌口，确认 revealSteps 中带有 redCross=true 标识与最后一句报单气泡
+  if (c.order.avoid.length > 0) {
+    assert.ok(c.entrance.revealSteps.some((s) => s.kind === 'avoid' && s.redCross === true), '忌口 reveal 项必须带红叉标记');
+  }
+  assert.equal(c.entrance.revealSteps[c.entrance.revealSteps.length - 1].kind, 'callout', '最后一步必须是报单气泡');
+
+  // 进入 cookable 后操作放行且倒计时开始正常扣减
+  assert.equal(k.addWater().ok, true, '进入 cookable 后 addWater 必须放行');
+  k.tick(0.2);
+  assert.ok(k.state.timeLeft < initTime, '进入 cookable 后正式关倒计时应开始正常扣减');
 });

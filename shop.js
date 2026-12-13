@@ -1,8 +1,9 @@
 // 2D 平涂手绘店面、整张木质主厨台、上方配料架、6 口砂锅横向总览条与顶部 HUD。
 // 风格规范：平涂色块 + 2 阶手绘明暗 + 干净深暖棕描边（#3b201c），零 3D 渲染/金属反射。
-import { local, line, oval, path, box, shadow, lettering, drawText } from './renderer.js';
+import { local, line, oval, path, box, shadow, lettering, drawText, roundRect } from './renderer.js';
 import { food, porcelain } from './food.js';
-import { INGREDIENTS, INGREDIENT_MAP, MAX_POTS } from './kitchen.js';
+import { INGREDIENTS, INGREDIENT_MAP, MAX_POTS, INTRO_STEPS } from './kitchen.js';
+import { getCustomerDrawPose } from './patrons.js';
 
 const ink = '#3b201c';
 const butter = '#fff5d1';
@@ -424,13 +425,25 @@ export function potPager(c, font, b, kitchen, animTime = 0) {
 export const GUIDE_BUBBLE_STYLE = {
   minFontRatio: 0.06,
   fontRatio: 0.067, // 720 宽时 = 48px，390 CSS 宽时 ≈ 26px（≥ 23.4px / 24px）
+  introFontSize: 46, // 720 宽时 = 46px（0.064W），390 宽 ≈ 24.9px ≥ 23.4px，360 宽 = 23.0px ≥ 21.6px
   bgColor: '#fffef2',
   textColor: '#24110e',
   borderColor: '#e06218',
   outerInkColor: '#3b201c',
-  scrimColor: 'rgba(14, 7, 4, 0.62)',
-  haloFill: 'rgba(255, 250, 214, 0.90)',
+  scrimColor: 'rgba(8, 4, 2, 0.76)', // 真全屏压暗遮罩（含顶部店招与非目标区）
+  haloFill: 'rgba(255, 250, 214, 0.56)', // 聚光孔内暖亮照亮层（不糊成不透明大黄块）
   haloStroke: '#ffe44d',
+  haloOuterRing: 'rgba(255, 232, 128, 0.42)',
+};
+
+export const SPOTLIGHT_STYLE = {
+  fullScreenScrimAlpha: 0.76,
+  scrimColor: GUIDE_BUBBLE_STYLE.scrimColor,
+  innerGlowAlpha: 0.56,
+  innerGlowColor: GUIDE_BUBBLE_STYLE.haloFill,
+  ringColor: '#ffe44d',
+  ringInnerColor: '#fff8c8',
+  minLumRatio: 1.6,
 };
 
 export function relativeLuminance(hex) {
@@ -516,46 +529,72 @@ export function drawTimerIntroBanner(c, font, b, state) {
   return { x, y, w, h };
 }
 
+function drawCutoutScrim(c, topY, holeX, holeY, holeW, holeH, holeR, scrimColor) {
+  c.save();
+  c.beginPath();
+  c.rect(-1200, topY, 4200, 5200);
+  const r = Math.max(0, Math.min(holeR, holeW / 2, holeH / 2));
+  c.moveTo(holeX + r, holeY);
+  c.arcTo(holeX + holeW, holeY, holeX + holeW, holeY + holeH, r);
+  c.arcTo(holeX + holeW, holeY + holeH, holeX, holeY + holeH, r);
+  c.arcTo(holeX, holeY + holeH, holeX, holeY, r);
+  c.arcTo(holeX, holeY, holeX + holeW, holeY, r);
+  c.closePath();
+  c.fillStyle = scrimColor;
+  c.fill('evenodd');
+  c.restore();
+}
+
 export function drawTutorialSpotlight(c, font, b, guide, targetRect, drawTargetFn, animTime = 0, state = null) {
   if (!guide || !targetRect || typeof drawTargetFn !== 'function') return null;
 
-  // 1. 压暗顶部 HUD 以下的主操作区，形成清晰聚光灯对比（保留顶部店额与 HUD 清晰可读，不把整屏含底色一起压黑）
-  const scrimTop = b.hud.y + b.hud.h + 2;
-  box(c, -900, scrimTop, 3400, 3400, 0, GUIDE_BUBBLE_STYLE.scrimColor);
-
-  // 2. 目标区聚光暖亮底光 + 金色高亮外环（确保目标区亮度显著高于周围暗区）
+  // 1. 计算贴合目标的聚光灯孔位（单排配料碟槽较高时收紧到碟面周围，避免把整条木槽糊成长方黄块）
   const pad = 10;
-  const sx = targetRect.x - pad;
-  const sy = targetRect.y - pad;
-  const sw = targetRect.w + pad * 2;
-  const sh = targetRect.h + pad * 2;
-  const glowPulse = 1 + Math.sin(animTime * 10) * 0.04;
-  const cx = targetRect.x + targetRect.w / 2;
-  const cy = targetRect.y + targetRect.h / 2;
+  let holeX = targetRect.x - pad;
+  let holeY = targetRect.y - pad;
+  let holeW = targetRect.w + pad * 2;
+  let holeH = targetRect.h + pad * 2;
+  if (guide.targetType === 'ingredient' && targetRect.h > targetRect.w * 1.65) {
+    const cy = targetRect.y + targetRect.h * (targetRect.h > 170 ? 0.50 : 0.45);
+    const fitH = Math.min(targetRect.h + 8, Math.max(targetRect.w * 1.48, 212));
+    holeY = cy - fitH / 2;
+    holeH = fitH;
+  }
+  const holeR = Math.min(30, holeW * 0.24, holeH * 0.24);
+
+  // 2. 从门额金边线（y = hud.y - 58 ≈ 50）以下全屏 even-odd 镂空压暗（覆盖遮阳棚、HUD 与全部非目标台面）
+  const scrimTop = Math.max(8, b.hud.y - 58);
+  drawCutoutScrim(c, scrimTop, holeX, holeY, holeW, holeH, holeR, GUIDE_BUBBLE_STYLE.scrimColor);
+
+  // 3. 聚光孔内暖亮照亮层 + 柔和光晕 + 呼吸金色双环（目标区域显著提亮）
+  const cx = holeX + holeW / 2;
+  const cy = holeY + holeH / 2;
+  const glowPulse = 1 + Math.sin(animTime * 10) * 0.035;
 
   local(c, cx, cy, glowPulse, glowPulse);
-  box(c, -sw / 2 - 5, -sh / 2 - 5, sw + 10, sh + 10, 26, 'rgba(255, 232, 128, 0.36)', '#ffe44d', 4.5);
-  box(c, -sw / 2, -sh / 2, sw, sh, 22, GUIDE_BUBBLE_STYLE.haloFill, '#ffbf24', 4.5);
+  box(c, -holeW / 2 - 6, -holeH / 2 - 6, holeW + 12, holeH + 12, holeR + 4, GUIDE_BUBBLE_STYLE.haloOuterRing, SPOTLIGHT_STYLE.ringColor, 5);
+  box(c, -holeW / 2, -holeH / 2, holeW, holeH, holeR, GUIDE_BUBBLE_STYLE.haloFill, SPOTLIGHT_STYLE.ringInnerColor, 3.5);
   c.restore();
 
-  // 3. 目标实物持续轻微抖动/呼吸脉动并清晰重绘在聚光之上
+  // 4. 目标实物持续轻微抖动/呼吸脉动并清晰重绘在聚光亮区之上
+  const tcx = targetRect.x + targetRect.w / 2;
+  const tcy = targetRect.y + targetRect.h / 2;
   const { tx, ty, scale, angle } = getGuideWiggleTransform(animTime);
   c.save();
-  c.translate(cx + tx, cy + ty);
+  c.translate(tcx + tx, tcy + ty);
   c.rotate(angle);
   c.scale(scale, scale);
-  c.translate(-cx, -cy);
+  c.translate(-tcx, -tcy);
   drawTargetFn();
   c.restore();
 
-  // 4. 高对比大字气泡对话框（字号 ≥ 屏宽 × 0.06，对比度 ≥ 4.5:1）
-  const bubble = computeGuideBubble(guide, targetRect, b.box, 720);
-  // 气泡外阴影 + 主气泡框
-  box(c, bubble.x + 4, bubble.y + 6, bubble.w, bubble.h, 24, 'rgba(18, 8, 5, 0.45)');
+  // 5. 高对比大字气泡对话框（锚定聚光孔位，字号 ≥ 屏宽 × 0.06，对比度 ≥ 4.5:1）
+  const anchorRect = { x: holeX, y: holeY, w: holeW, h: holeH };
+  const bubble = computeGuideBubble(guide, anchorRect, b.box, 720);
+  box(c, bubble.x + 4, bubble.y + 6, bubble.w, bubble.h, 24, 'rgba(10, 4, 2, 0.52)');
   box(c, bubble.x, bubble.y, bubble.w, bubble.h, 24, bubble.bgColor, GUIDE_BUBBLE_STYLE.outerInkColor, 6.5);
   box(c, bubble.x + 4, bubble.y + 4, bubble.w - 8, bubble.h - 8, 20, bubble.bgColor, GUIDE_BUBBLE_STYLE.borderColor, 3.5);
 
-  // 气泡尖角指向目标
   const px = bubble.pointerX;
   if (bubble.placeAbove) {
     const by = bubble.y + bubble.h - 2;
@@ -585,5 +624,253 @@ export function drawTutorialSpotlight(c, font, b, guide, targetRect, drawTargetF
     drawTimerIntroBanner(c, font, b, state);
   }
 
-  return { targetRect, bubble };
+  return { targetRect, holeRect: anchorRect, bubble };
+}
+
+// ---------------- BRIEF-v5：开场介绍（首次进详情页只播一次，可跳过，大字高对比气泡） ----------------
+
+function drawIntroMiniVisual(c, font, kind, cx, cy, width) {
+  const pillW = Math.min(width - 28, 560);
+  box(c, cx - pillW / 2, cy - 52, pillW, 104, 18, '#faeed2', '#d79b52', 2.8);
+  if (kind === 'storefront') {
+    // 门面招牌 + 砂锅徽章
+    porcelain(c, cx - 150, cy, 74, '#236996');
+    food(c, 'suansun', cx - 150, cy - 2, 48);
+    porcelain(c, cx, cy, 78, '#c14a37');
+    food(c, 'ludan', cx, cy - 2, 50);
+    porcelain(c, cx + 150, cy, 74, '#138974');
+    food(c, 'cong', cx + 150, cy - 2, 46);
+  } else if (kind === 'flow') {
+    const steps = ['1.加汤', '2.加粉', '3.配料', '4.开火', '5.出餐'];
+    const sw = (pillW - 24) / steps.length;
+    steps.forEach((label, i) => {
+      const sx = cx - pillW / 2 + 12 + i * sw + 4;
+      box(c, sx, cy - 30, sw - 8, 60, 14, i === 4 ? '#1c8468' : '#e07a2f', ink, 2.4);
+      drawText(c, font, label, sx + (sw - 8) / 2, cy + 1, 22, '#fffef2', 'center', sw - 14);
+    });
+  } else if (kind === 'rules') {
+    // 红叉忌口 + 辣油勺数示意
+    const lx = cx - pillW * 0.24;
+    const rx = cx + pillW * 0.24;
+    box(c, lx - 110, cy - 34, 220, 68, 16, '#fff4f2', '#d62828', 3);
+    line(c, '#d62828', 6, [lx - 86, cy - 14], [lx - 60, cy + 14]);
+    line(c, '#d62828', 6, [lx - 60, cy - 14], [lx - 86, cy + 14]);
+    drawText(c, font, '红叉忌口别加', lx + 14, cy + 1, 23, '#b91c1c', 'center', 140);
+
+    box(c, rx - 110, cy - 34, 220, 68, 16, '#fff7e6', '#d94816', 3);
+    oval(c, rx - 72, cy, 12, 13, '#e62d17', '#862717', 2);
+    drawText(c, font, '按单加辣油', rx + 14, cy + 1, 23, '#9a2810', 'center', 140);
+  } else {
+    // 垃圾桶 + 前两单不计时
+    const lx = cx - pillW * 0.24;
+    const rx = cx + pillW * 0.24;
+    box(c, lx - 112, cy - 34, 224, 68, 16, '#f2f5f7', '#586b7a', 3);
+    drawText(c, font, '错餐丢垃圾桶', lx, cy + 1, 23, '#303e4a', 'center', 200);
+    box(c, rx - 112, cy - 34, 224, 68, 16, '#e8f7f0', '#1c8468', 3);
+    drawText(c, font, '前两单不计时', rx, cy + 1, 23, '#13614c', 'center', 200);
+  }
+}
+
+export function drawIntroOverlay(c, font, b, state, animTime = 0) {
+  const stepIdx = Math.max(0, Math.min(INTRO_STEPS.length - 1, state.introStep || 0));
+  const step = INTRO_STEPS[stepIdx];
+  const { card, skipBtn, nextBtn } = b.intro;
+
+  // 压暗台面，同时柔和保留上方红白布棚与店招门面感
+  box(c, -1200, -1200, 4200, b.worktopTop + 1200, 0, 'rgba(12, 6, 4, 0.44)');
+  box(c, -1200, b.worktopTop, 4200, 4000, 0, 'rgba(10, 5, 3, 0.78)');
+
+  // 顶部实木店招门匾（交代这是柳州螺蛳粉小店）
+  const signW = Math.min(b.box.right - b.box.left - skipBtn.w - 32, 460);
+  const signX = b.box.left + 12;
+  const signY = skipBtn.y + 6;
+  const signH = skipBtn.h - 12;
+  box(c, signX, signY + 4, signW, signH, 20, '#5a2419', ink, 4);
+  box(c, signX, signY, signW, signH - 4, 18, '#a64724', '#ffd670', 3.6);
+  drawText(c, font, '柳州螺蛳粉小店', signX + signW / 2, signY + (signH - 4) / 2, 30, '#fff7d4', 'center', signW - 24);
+
+  // 右上角「跳过」按钮（≥ 88×88 且严格位于 safeArea 内）
+  box(c, skipBtn.x, skipBtn.y + 4, skipBtn.w, skipBtn.h - 4, 22, '#7c2419', ink, 4);
+  box(c, skipBtn.x, skipBtn.y, skipBtn.w, skipBtn.h - 8, 22, '#e05a2b', '#ffe28a', 3.6);
+  drawText(c, font, '跳过', skipBtn.x + skipBtn.w / 2, skipBtn.y + (skipBtn.h - 8) / 2, 30, '#fffef2', 'center', skipBtn.w - 18);
+
+  // 中央高对比大字气泡卡（字号 ≥ 屏宽 × 0.06，对比度 17.83:1 ≥ 4.5:1）
+  const bob = Math.sin(animTime * 4) * 3;
+  const cy = card.y + bob;
+  box(c, card.x + 6, cy + 8, card.w, card.h, 30, 'rgba(8, 3, 2, 0.55)');
+  box(c, card.x, cy, card.w, card.h, 30, GUIDE_BUBBLE_STYLE.bgColor, GUIDE_BUBBLE_STYLE.outerInkColor, 7);
+  box(c, card.x + 5, cy + 5, card.w - 10, card.h - 10, 26, GUIDE_BUBBLE_STYLE.bgColor, GUIDE_BUBBLE_STYLE.borderColor, 4);
+
+  const cx = card.x + card.w / 2;
+
+  // 顶部徽章条
+  const badgeW = Math.min(card.w - 48, 440);
+  box(c, cx - badgeW / 2, cy + 26, badgeW, 54, 22, '#1c8468', '#ffd86b', 3);
+  drawText(c, font, step.badge, cx, cy + 54, 26, '#fffef2', 'center', badgeW - 24);
+
+  // 大字核心文案（≥ 屏宽 × 0.06：46px）
+  const mainFontSize = GUIDE_BUBBLE_STYLE.introFontSize;
+  const lineStartY = cy + (card.h > 420 ? 156 : 132);
+  const lineGap = Math.max(66, Math.round(mainFontSize * 1.48));
+  step.lines.forEach((txt, i) => {
+    drawText(
+      c,
+      font,
+      txt,
+      cx,
+      lineStartY + i * lineGap,
+      mainFontSize,
+      GUIDE_BUBBLE_STYLE.textColor,
+      'center',
+      card.w - 40
+    );
+  });
+
+  // 卡片内手绘配图要点条
+  if (card.h >= 380) {
+    drawIntroMiniVisual(c, font, step.visual, cx, cy + card.h - 112, card.w - 28);
+  }
+
+  // 底部进度点（● ○ ○ ○）
+  const dotY = cy + card.h - 32;
+  for (let i = 0; i < INTRO_STEPS.length; i++) {
+    const dx = cx + (i - (INTRO_STEPS.length - 1) / 2) * 34;
+    oval(c, dx, dotY, i === stepIdx ? 11 : 7, i === stepIdx ? 11 : 7,
+      i === stepIdx ? '#e06218' : '#d8c5a3', ink, 2);
+  }
+
+  // 底部「下一步 / 开始营业」主按钮（≥ 88×88 且在 safeArea 内）
+  const isLast = stepIdx === INTRO_STEPS.length - 1;
+  box(c, nextBtn.x, nextBtn.y + 5, nextBtn.w, nextBtn.h - 5, 26, isLast ? '#115946' : '#8e3d19', ink, 4.5);
+  box(c, nextBtn.x, nextBtn.y, nextBtn.w, nextBtn.h - 8, 26, isLast ? '#1c8468' : '#e07a22', '#ffe68c', 4);
+  drawText(
+    c,
+    font,
+    step.cta,
+    nextBtn.x + nextBtn.w / 2,
+    nextBtn.y + (nextBtn.h - 8) / 2,
+    36,
+    '#fffef2',
+    'center',
+    nextBtn.w - 28
+  );
+}
+
+// ---------------- BRIEF-v5：客人入店走路 + 分步点单 Reveal + 报单气泡 ----------------
+
+export function drawEntranceOverlay(c, font, b, state, animTime = 0) {
+  if (state.stage !== 'customer_walk_in' && state.stage !== 'order_reveal') return null;
+  const activeId = state.activeEntranceCustomerId;
+  const custIndex = state.customers.findIndex((item) => item.id === activeId);
+  const customer = custIndex >= 0 ? state.customers[custIndex] : state.customers[0];
+  if (!customer || !customer.entrance) return null;
+  const slot = b.customers[Math.max(0, Math.min(b.customers.length - 1, custIndex >= 0 ? custIndex : 0))];
+  const ent = customer.entrance;
+
+  // 演出期间柔和压暗下方操作台（表达当前先听客人点单、暂不可操作）
+  box(c, -1200, b.worktopTop, 4200, 4000, 0, state.stage === 'customer_walk_in' ? 'rgba(14, 7, 4, 0.30)' : 'rgba(14, 7, 4, 0.42)');
+
+  if (state.stage === 'customer_walk_in') {
+    const pose = getCustomerDrawPose(customer, slot, 720);
+    // 跟随客人的「新客人进店」气泡横幅（保证运动过程高辨识度与连续帧差清晰）
+    const tagW = 280;
+    const tagH = 68;
+    const tagX = Math.max(b.box.left + 12, Math.min(b.box.right - tagW - 12, pose.x - tagW * 0.45));
+    const tagY = b.worktopTop + 18 + Math.sin(animTime * 12) * 4;
+    box(c, tagX + 4, tagY + 5, tagW, tagH, 20, 'rgba(14, 6, 4, 0.42)');
+    box(c, tagX, tagY, tagW, tagH, 20, GUIDE_BUBBLE_STYLE.bgColor, GUIDE_BUBBLE_STYLE.outerInkColor, 4.5);
+    box(c, tagX + 3, tagY + 3, tagW - 6, tagH - 6, 17, GUIDE_BUBBLE_STYLE.bgColor, GUIDE_BUBBLE_STYLE.borderColor, 2.5);
+    // 尖角指向移动中的客人
+    const tipX = Math.max(tagX + 26, Math.min(tagX + tagW - 26, pose.x));
+    path(c, GUIDE_BUBBLE_STYLE.bgColor, GUIDE_BUBBLE_STYLE.outerInkColor, 4, [tipX - 14, tagY + 2], [tipX, tagY - 14], [tipX + 14, tagY + 2]);
+    line(c, GUIDE_BUBBLE_STYLE.bgColor, 6, [tipX - 11, tagY + 2], [tipX + 11, tagY + 2]);
+    drawText(c, font, customer.name + ' 走过来了…', tagX + tagW / 2, tagY + tagH / 2, 28, GUIDE_BUBBLE_STYLE.textColor, 'center', tagW - 22);
+
+    // 底部提示条提醒「先听听客人要什么」
+    const hintW = Math.min(b.box.right - b.box.left - 32, 540);
+    const hintH = 64;
+    const hintX = b.box.left + (b.box.right - b.box.left - hintW) / 2;
+    const hintY = b.tipBar.y - 6;
+    box(c, hintX, hintY, hintW, hintH, 18, '#5a2419', '#ffd670', 3.5);
+    drawText(c, font, '先听听客人要什么…', hintX + hintW / 2, hintY + hintH / 2, 26, '#fff8d4', 'center', hintW - 24);
+    return { stage: 'customer_walk_in', pose };
+  }
+
+  // order_reveal：站定抬手后分步 reveal 订单气泡 + 红叉忌口 + 最后报单口语气泡
+  const revealed = ent.revealSteps.slice(0, ent.revealStep);
+  const contentChips = revealed.filter((s) => s.kind !== 'callout');
+  const calloutStep = revealed.find((s) => s.kind === 'callout') || null;
+
+  const panelW = Math.min(b.box.right - b.box.left - 24, 652);
+  const panelX = b.box.left + (b.box.right - b.box.left - panelW) / 2;
+  const panelY = b.trayRect.y + 18;
+  const chipRows = Math.max(1, contentChips.length);
+  const chipH = 54;
+  const calloutH = calloutStep ? 116 : 0;
+  const panelH = Math.min(b.trayRect.h + 90, 74 + chipRows * (chipH + 10) + (calloutStep ? calloutH + 14 : 10));
+
+  const targetCx = slot.x + slot.w * 0.35;
+  const tipX = Math.max(panelX + 36, Math.min(panelX + panelW - 36, targetCx));
+
+  box(c, panelX + 5, panelY + 7, panelW, panelH, 26, 'rgba(10, 4, 2, 0.5)');
+  box(c, panelX, panelY, panelW, panelH, 26, GUIDE_BUBBLE_STYLE.bgColor, GUIDE_BUBBLE_STYLE.outerInkColor, 6);
+  box(c, panelX + 4, panelY + 4, panelW - 8, panelH - 8, 22, GUIDE_BUBBLE_STYLE.bgColor, GUIDE_BUBBLE_STYLE.borderColor, 3.5);
+  path(c, GUIDE_BUBBLE_STYLE.bgColor, GUIDE_BUBBLE_STYLE.outerInkColor, 5, [tipX - 18, panelY + 2], [tipX, panelY - 20], [tipX + 18, panelY + 2]);
+  line(c, GUIDE_BUBBLE_STYLE.bgColor, 7, [tipX - 14, panelY + 2], [tipX + 14, panelY + 2]);
+
+  drawText(
+    c,
+    font,
+    customer.name + ' 举手点单：',
+    panelX + 26,
+    panelY + 38,
+    26,
+    '#9a3b14',
+    'left',
+    panelW - 52
+  );
+
+  // 分步展示已 reveal 的每条要求（主诉求 / 辣度 / 红叉忌口 / 加菜）
+  let cursorY = panelY + 66;
+  if (contentChips.length === 0) {
+    drawText(c, font, '正在开口报单…', panelX + panelW / 2, cursorY + 24, 26, '#8b5a36', 'center', panelW - 48);
+    cursorY += chipH + 10;
+  } else {
+    for (const step of contentChips) {
+      const rx = panelX + 24;
+      const rw = panelW - 48;
+      if (step.redCross) {
+        box(c, rx, cursorY, rw, chipH, 16, '#fff0ee', '#d62828', 3.4);
+        // 鲜明红叉图标
+        const cxIcon = rx + 34;
+        const cyIcon = cursorY + chipH / 2;
+        oval(c, cxIcon, cyIcon, 18, 18, '#ffd6d2', '#d62828', 2.4);
+        line(c, '#d62828', 5.2, [cxIcon - 9, cyIcon - 9], [cxIcon + 9, cyIcon + 9]);
+        line(c, '#d62828', 5.2, [cxIcon + 9, cyIcon - 9], [cxIcon - 9, cyIcon + 9]);
+        drawText(c, font, '忌口：' + step.text, rx + 66, cyIcon + 1, 30, '#b91c1c', 'left', rw - 82);
+      } else if (step.kind === 'extra') {
+        box(c, rx, cursorY, rw, chipH, 16, '#fff6dc', '#d97706', 3.2);
+        drawText(c, font, '＋ 加菜：' + step.text, rx + 24, cursorY + chipH / 2 + 1, 30, '#92400e', 'left', rw - 44);
+      } else if (step.kind === 'spice') {
+        const isHot = (step.spice || 0) > 0;
+        box(c, rx, cursorY, rw, chipH, 16, isHot ? '#fff1ed' : '#eaf7f1', isHot ? '#d94816' : '#1c8468', 3.2);
+        drawText(c, font, '辣度：' + step.text, rx + 24, cursorY + chipH / 2 + 1, 30, isHot ? '#b91c1c' : '#13614c', 'left', rw - 44);
+      } else {
+        box(c, rx, cursorY, rw, chipH, 16, '#fdf2d6', '#b86a28', 3.2);
+        drawText(c, font, '主单：' + step.text, rx + 24, cursorY + chipH / 2 + 1, 30, GUIDE_BUBBLE_STYLE.textColor, 'left', rw - 44);
+      }
+      cursorY += chipH + 10;
+    }
+  }
+
+  // 最后一句「报单」气泡（大字高对比完整报单口语）
+  if (calloutStep) {
+    const bx = panelX + 20;
+    const bw = panelW - 40;
+    const by = cursorY + 4;
+    box(c, bx, by, bw, calloutH, 20, '#fff7cc', '#e06218', 4);
+    drawText(c, font, '「' + calloutStep.text + '」', bx + bw / 2, by + calloutH / 2, 34, GUIDE_BUBBLE_STYLE.textColor, 'center', bw - 28);
+  }
+
+  return { stage: 'order_reveal', revealedCount: revealed.length, calloutVisible: Boolean(calloutStep) };
 }

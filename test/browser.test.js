@@ -10,6 +10,7 @@ import { INGREDIENTS, createKitchen } from '../kitchen.js';
 const shotsDir = '/tmp/lsf-shots';
 const reviewDir = new URL('../docs/art-review-v3/', import.meta.url).pathname;
 const reviewV4Dir = new URL('../docs/art-review-v4/', import.meta.url).pathname;
+const reviewV5Dir = new URL('../docs/art-review-v5/', import.meta.url).pathname;
 const mime = {
   html: 'text/html; charset=utf-8',
   js: 'text/javascript; charset=utf-8',
@@ -136,6 +137,17 @@ test('dev-only 浏览器入口（Feed / 教学关 / 正式关 / 失败重闯）�
   };
 
   const tapRect = (r) => tapDesign(r.x + r.w / 2, r.y + r.h / 2);
+  const enterCookable = async (layoutObj) => {
+    await waitFor(() => evaluate('Boolean(window.__lsfState)'));
+    const st0 = await evaluate('window.__lsfState()');
+    if (st0.stage === 'intro') {
+      await waitFor(() => evaluate('window.__labels && window.__labels.has("跳过")'));
+      await tapRect(layoutObj.intro.skipBtn);
+    }
+    await waitFor(() => evaluate('window.__lsfState && window.__lsfState().stage === "cookable"'), 10000);
+    await resetLabels();
+    await new Promise((r) => setTimeout(r, 180));
+  };
 
   // 1. 默认入口 / 进入 Feed 场景
   await send('Emulation.setDeviceMetricsOverride', { width: 360, height: 780, deviceScaleFactor: 2, mobile: true });
@@ -161,8 +173,9 @@ test('dev-only 浏览器入口（Feed / 教学关 / 正式关 / 失败重闯）�
   for (const dpr of [1, 2]) {
     await send('Emulation.setDeviceMetricsOverride', { width: 360, height: 780, deviceScaleFactor: dpr, mobile: true });
     await send('Page.navigate', { url: origin + '/?scene=detail' });
+    await enterCookable(dbL1);
     await waitFor(() => evaluate('window.__labels && window.__labels.has("加汤水") && window.__labels.has("酸笋")'));
-    await new Promise((r) => setTimeout(r, 250));
+    await new Promise((r) => setTimeout(r, 200));
 
     const stats = await evaluate('(' + measureCanvas + ')()');
     t.diagnostic(`Detail 教学关 DPR=${dpr}: ${stats.width}x${stats.height}, 非底色占比 ${(stats.nonBgRatio * 100).toFixed(1)}%, 色桶 ${stats.uniqueColors}`);
@@ -185,8 +198,9 @@ test('dev-only 浏览器入口（Feed / 教学关 / 正式关 / 失败重闯）�
   const dbL2 = detailLayout(FALLBACK_DETAIL, { ingredientIds: visibleIdsForLevel(2) });
   await send('Emulation.setDeviceMetricsOverride', { width: 360, height: 780, deviceScaleFactor: 2, mobile: true });
   await send('Page.navigate', { url: origin + '/?scene=detail&level=2' });
+  await enterCookable(dbL2);
   await waitFor(() => evaluate('window.__labels && window.__labels.has("第2关·教学") && window.__labels.has("辣椒油")'));
-  await new Promise((r) => setTimeout(r, 220));
+  await new Promise((r) => setTimeout(r, 180));
   const l2Labels = await getLabels();
   for (const mustHave of ['第2关·教学', '禁加', '不要加·禁']) {
     assert.ok(l2Labels.includes(mustHave), `教学关第2关缺少忌口警示元素: ${mustHave}`);
@@ -214,8 +228,9 @@ test('dev-only 浏览器入口（Feed / 教学关 / 正式关 / 失败重闯）�
   const dbL3 = detailLayout(FALLBACK_DETAIL, { ingredientIds: visibleIdsForLevel(3) });
   await send('Emulation.setDeviceMetricsOverride', { width: 360, height: 780, deviceScaleFactor: 2, mobile: true });
   await send('Page.navigate', { url: origin + '/?scene=detail&level=3' });
+  await enterCookable(dbL3);
   await waitFor(() => evaluate('window.__labels && window.__labels.has("第3关·正式")'));
-  await new Promise((r) => setTimeout(r, 250));
+  await new Promise((r) => setTimeout(r, 180));
 
   const formalLabels = await getLabels();
   assert.ok(formalLabels.includes('第3关·正式'), '正式关 HUD 应显示第3关·正式');
@@ -266,7 +281,8 @@ test('dev-only 浏览器入口（Feed / 教学关 / 正式关 / 失败重闯）�
   await tapRect(dbL3.settlement.retryLevelBtn);
   await waitFor(() => evaluate('window.__labels && window.__labels.has("第3关·正式") && window.__labels.has("加汤水")'));
   const retryLabels = await getLabels();
-  assert.ok(retryLabels.some((l) => l.includes('已重闯第3关')), '点击重闯本关后应回到第3关并提示复位');
+  assert.ok(retryLabels.some((l) => l.includes('已重闯第3关') || l.includes('走过来了') || l.includes('举手点单')), '点击重闯本关后应回到第3关并复位');
+  await waitFor(() => evaluate('window.__lsfState && window.__lsfState().stage === "cookable"'), 10000);
 });
 
 // Record painted major axes including the outline (not the hit rectangle or ears).
@@ -342,11 +358,13 @@ async function fullBenchFixture() {
   const advance = seconds => {
     for (let i = 0; i < Math.round(seconds * 20); i++) scene.update(0.05);
   };
+  k.skipIntro();
   advance(16);
   // BRIEF-v4 将第 3 关来客间隔放宽至 25s，补齐 3 位在场顾客以完整渲染全景多锅多客构图
   while (k.state.customers.length < 3) {
     if (!k.spawnCustomer()) break;
   }
+  advance(3);
   const layout = detailLayout(wideBox, { ingredientIds: ALL_ING.map((i) => i.id) });
   const rect = layout.pots[0];
   const { drawClaypot } = await import('/cookware.js');
@@ -425,15 +443,17 @@ test('390px 主厨台实测、静止/沸腾帧差、横排6锅翻页与全景构
     await touch('touchEnd');
     await delay(105);
   }
+  const d = detailLayout(FALLBACK_DETAIL, { ingredientIds: visibleIdsForLevel(1) });
   await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
   await send('Page.navigate', { url: origin + '/?scene=detail' });
-  await waitFor(() => evaluate('window.__labels?.has("加汤水")'));
-  await delay(350);
+  await waitFor(() => evaluate('window.__lsfState && window.__labels?.has("跳过")'));
+  await tap(d.intro.skipBtn);
+  await waitFor(() => evaluate('window.__lsfState && window.__lsfState().stage === "cookable"'), 10000);
+  await delay(300);
   const stats = await run(measureCanvas);
   t.diagnostic('390 画布非底色 ' + stats.nonBgRatio);
   assert.ok(stats.nonBgRatio >= 0.95);
 
-  const d = detailLayout(FALLBACK_DETAIL, { ingredientIds: visibleIdsForLevel(1) });
   const rims = await evaluate('window.rims');
   const diameters = [...d.pots, ...d.ingredients].map(r => {
     const expectedY = r.group ? (r.y + r.h * (r.h > 170 ? 0.50 : 0.45)) : (r.y + r.h * 0.45);
@@ -469,7 +489,11 @@ test('390px 主厨台实测、静止/沸腾帧差、横排6锅翻页与全景构
   assert.ok(await evaluate('[...window.__labels].some(v => v.includes("交付给") && v.includes("成功"))'));
 
   // 竖屏 390px 下正式关静止帧差 + 6 口砂锅横向翻页验证（右翻到 4-6 号锅）
+  const d6 = detailLayout(FALLBACK_DETAIL, { ingredientIds: visibleIdsForLevel(3) });
   await send('Page.navigate', { url: origin + '/?scene=detail&level=3&pots=6' });
+  await waitFor(() => evaluate('window.__lsfState && window.__labels?.has("跳过")'));
+  await tap(d6.intro.skipBtn);
+  await waitFor(() => evaluate('window.__lsfState && window.__lsfState().stage === "cookable"'), 10000);
   await waitFor(() => evaluate('window.__labels?.has("第3关·正式") && window.__labels?.has("3 号锅")'));
   await delay(250);
   await run(frameDelta);
@@ -479,7 +503,6 @@ test('390px 主厨台实测、静止/沸腾帧差、横排6锅翻页与全景构
   t.diagnostic('正式关静止 200 ms ' + still);
   assert.ok(still < 0.001, '正式关静止帧差过大: ' + still);
 
-  const d6 = detailLayout(FALLBACK_DETAIL, { ingredientIds: visibleIdsForLevel(3) });
   assert.ok(d6.potNext, '竖屏 390px 下应有横向翻页右锅键');
   for (let i = 0; i < 3; i++) await tap(d6.potNext);
   await evaluate('window.__labels.clear()');
@@ -539,8 +562,12 @@ test('配料逐步解锁视觉与触控验收（第1关配料区、锁定碟买�
   // 1. 第 1 关开局（0 金币）：5 样可用 + 2 样锁定（花生 ¥20 / 青菜 ¥25），早期不摆一堆锁
   await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
   await send('Page.navigate', { url: origin + '/?scene=detail' });
+  await waitFor(() => evaluate('window.__lsfState && window.__labels?.has("跳过")'));
+  await tap(d.intro.skipBtn);
+  await waitFor(() => evaluate('window.__lsfState && window.__lsfState().stage === "cookable"'), 10000);
+  await evaluate('window.__labels.clear()');
   await waitFor(() => evaluate('window.__labels && window.__labels.has("加汤水") && window.__labels.has("¥20")'));
-  await delay(280);
+  await delay(220);
   const l1Labels = await evaluate('[...window.__labels]');
   for (const priceTag of ['¥20', '¥25']) {
     assert.ok(l1Labels.includes(priceTag), '第1关锁定碟缺少解锁价格标签: ' + priceTag);
@@ -559,8 +586,12 @@ test('配料逐步解锁视觉与触控验收（第1关配料区、锁定碟买�
 
   // 3. 金币 ¥22（?scene=detail&coins=22）：买得起花生（¥20 金锁「可解锁」）与买不起青菜（¥25 灰锁）同屏对照
   await send('Page.navigate', { url: origin + '/?scene=detail&coins=22' });
+  await waitFor(() => evaluate('window.__lsfState && window.__labels?.has("跳过")'));
+  await tap(d.intro.skipBtn);
+  await waitFor(() => evaluate('window.__lsfState && window.__lsfState().stage === "cookable"'), 10000);
+  await evaluate('window.__labels.clear()');
   await waitFor(() => evaluate('window.__labels && window.__labels.has("可解锁") && window.__labels.has("¥25")'));
-  await delay(280);
+  await delay(220);
   const affordLabels = await evaluate('[...window.__labels]');
   assert.ok(affordLabels.includes('可解锁'), '金币 ≥ ¥20 时花生应显示可解锁高亮态');
   assert.ok(affordLabels.includes('22'), 'HUD 应显示当前金币 22');
@@ -691,10 +722,15 @@ test('BRIEF-v4 视觉与交互总验收（聚光亮度≥1.6×、大字高对比
   };
 
   // 1. 打开 ?scene=detail（第 1 关第 1 单基础粉：仅 1 位顾客、不计时、聚光指向「加汤水」）
+  const d1 = detailLayout(FALLBACK_DETAIL, { ingredientIds: ['suansun', 'huasheng', 'qingcai'] });
   await send('Emulation.setDeviceMetricsOverride', { width: cssW, height: cssH, deviceScaleFactor: dpr, mobile: true });
   await send('Page.navigate', { url: origin + '/?scene=detail' });
+  await waitFor(() => evaluate('window.__lsfState && window.__labels?.has("跳过")'));
+  await tap(d1.intro.skipBtn);
+  await waitFor(() => evaluate('window.__lsfState && window.__lsfState().stage === "cookable"'), 10000);
+  await evaluate('window.__labels.clear(); window.__textDraws.length = 0');
   await waitFor(() => evaluate('window.__labels && window.__labels.has("点这里加汤水") && window.__labels.has("不计时")'));
-  await delay(260);
+  await delay(220);
 
   const l1Labels = await evaluate('[...window.__labels]');
   assert.ok(l1Labels.includes('不计时'), '第 1 单 HUD 应显示灰色不计时状态');
@@ -702,7 +738,6 @@ test('BRIEF-v4 视觉与交互总验收（聚光亮度≥1.6×、大字高对比
   assert.ok(!l1Labels.includes('点餐中'), '教学关串行队列=1，不得出现多余占位顾客');
   assert.ok(l1Labels.includes('不加辣'), '第 1 单基础粉应标明不加辣');
 
-  const d1 = detailLayout(FALLBACK_DETAIL, { ingredientIds: ['suansun', 'huasheng', 'qingcai'] });
   const waterCheck = await measureSpotlightAndWiggle(d1.actions.water, { x: 420, y: 240, w: 240, h: 180 });
   const waterBubble = await measureBubbleDraw('点这里加汤水');
   t.diagnostic(`步骤1(加汤水) 聚光亮度比=${waterCheck.lumRatio.toFixed(2)}x (目标${waterCheck.targetAvgLum.toFixed(1)} vs 其余${waterCheck.otherAvgLum.toFixed(1)}), 目标120ms差=${(waterCheck.targetDiffRatio * 100).toFixed(1)}%, 静止区差=${(waterCheck.stillDiffRatio * 100).toFixed(2)}%, 气泡CSS字号=${waterBubble?.cssSize?.toFixed(1)}px`);
@@ -715,6 +750,7 @@ test('BRIEF-v4 视觉与交互总验收（聚光亮度≥1.6×、大字高对比
   await saveV4('01-order1-basic-bowl');
 
   // 推进到第 1 单第 3 步（聚光指向「酸笋」配料碟 + 大字气泡「点「酸笋」加料」），再次测量聚光 + 气泡 + 抖动并拍图 2
+  await evaluate('window.__textDraws.length = 0');
   await tap(d1.actions.water);
   await tap(d1.actions.noodles);
   await waitFor(() => evaluate('window.__labels && window.__labels.has("点「酸笋」加料")'));
@@ -738,7 +774,8 @@ test('BRIEF-v4 视觉与交互总验收（聚光亮度≥1.6×、大字高对比
   await waitFor(() => evaluate('window.__labels && window.__labels.has("趁热交付")'), 9000);
   await tap(d1.actions.bowl);
 
-  // 等待第 2 单到场（解锁木耳，仍不计时）
+  // 等待第 2 单到场并完成入店报单演出（解锁木耳，仍不计时）
+  await waitFor(() => evaluate('window.__lsfState && window.__lsfState().customers.length === 1 && window.__lsfState().stage === "cookable"'), 9000);
   await evaluate('window.__labels.clear()');
   await waitFor(() => evaluate('window.__labels && window.__labels.has("木耳") && window.__labels.has("点这里加汤水")'), 6000);
   const o2Labels = await evaluate('[...window.__labels]');
@@ -754,7 +791,8 @@ test('BRIEF-v4 视觉与交互总验收（聚光亮度≥1.6×、大字高对比
   await waitFor(() => evaluate('window.__labels && window.__labels.has("趁热交付")'), 9000);
   await tap(d2.actions.bowl);
 
-  // 等待第 3 单到场：倒计时正式激活 + 一次性明确提示 + 辣椒油解锁 + 1勺辣！
+  // 等待第 3 单到场并完成入店报单演出：倒计时正式激活 + 一次性明确提示 + 辣椒油解锁 + 1勺辣！
+  await waitFor(() => evaluate('window.__lsfState && window.__lsfState().customers.length === 1 && window.__lsfState().stage === "cookable"'), 9000);
   await evaluate('window.__labels.clear()');
   await waitFor(
     () => evaluate('window.__labels && [...window.__labels].some((l) => l.includes("从现在开始有倒计时了")) && window.__labels.has("辣椒油")'),
@@ -771,9 +809,14 @@ test('BRIEF-v4 视觉与交互总验收（聚光亮度≥1.6×、大字高对比
   await saveV4('03-order3-timer-intro');
 
   // 3. 正式关（第 3 关）多人排队对照截图：导航至 ?scene=detail&level=3&pots=4&customers=3，呈现 3 位实单排队 + 全程倒计时 + 零提示
+  const d3 = detailLayout(FALLBACK_DETAIL, { ingredientIds: visibleIdsForLevel(3) });
   await send('Page.navigate', { url: origin + '/?scene=detail&level=3&pots=4&customers=3' });
-  await waitFor(() => evaluate('window.__labels && window.__labels.has("第3关·正式") && window.__labels.has("155s")'));
-  await delay(280);
+  await waitFor(() => evaluate('window.__lsfState && window.__labels?.has("跳过")'));
+  await tap(d3.intro.skipBtn);
+  await waitFor(() => evaluate('window.__lsfState && window.__lsfState().stage === "cookable" && window.__lsfState().customers.every(c => c.entrance?.stage === "cookable")'), 10000);
+  await evaluate('window.__labels.clear()');
+  await waitFor(() => evaluate('window.__labels && window.__labels.has("第3关·正式") && [...window.__labels].some((l) => /^\\d+s$/.test(l))'));
+  await delay(200);
   const l3Labels = await evaluate('[...window.__labels]');
   assert.ok(l3Labels.includes('第3关·正式'));
   assert.ok(l3Labels.some((l) => /^\d+s$/.test(l)), '正式关全程激活倒计时');
@@ -781,4 +824,224 @@ test('BRIEF-v4 视觉与交互总验收（聚光亮度≥1.6×、大字高对比
 
   // 截图 4：正式关多人排队对照
   await saveV4('04-formal-multi-queue');
+});
+
+test('BRIEF-v5 先演再玩端到端验收（开场介绍只播一次、跳过按钮合规、walk-in 连续帧差≥3%、分步 reveal 与操作拦截、真聚光压暗≥1.6×、≥5张截图）', { timeout: 60000 }, async (t) => {
+  const origin = await serveApp(t);
+  const send = await launchChrome(t);
+  mkdirSync(reviewV5Dir, { recursive: true });
+  await send('Page.enable');
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: '(' + observeLabels + ')()' });
+
+  const evaluate = async (expr) => {
+    const { result, exceptionDetails } = await send('Runtime.evaluate', {
+      expression: expr,
+      awaitPromise: true,
+      returnByValue: true,
+    });
+    if (exceptionDetails) throw new Error(exceptionDetails.exception?.description || exceptionDetails.text);
+    return result.value;
+  };
+  const delay = (ms) => new Promise((r) => setTimeout(r, ms));
+  const saveV5 = async (name) => {
+    const img = await send('Page.captureScreenshot', { format: 'png' });
+    writeFileSync(reviewV5Dir + name + '.png', Buffer.from(img.data, 'base64'));
+  };
+
+  const cssW = 390;
+  const cssH = 844;
+  const dpr = 2;
+  const scale = cssH / 1560;
+  const dx = cssW / 2 - 360 * scale;
+
+  const toCanvasRect = (r) => ({
+    x: Math.max(0, Math.round((r.x * scale + dx) * dpr)),
+    y: Math.max(0, Math.round(r.y * scale * dpr)),
+    w: Math.max(1, Math.round(r.w * scale * dpr)),
+    h: Math.max(1, Math.round(r.h * scale * dpr)),
+  });
+
+  const tap = async (r, waitMs = 100) => {
+    const x = (r.x + r.w / 2) * scale + dx;
+    const y = (r.y + r.h / 2) * scale;
+    await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y, id: 1 }] });
+    await delay(30);
+    await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    if (waitMs > 0) await delay(waitMs);
+  };
+
+  const measureWalkFrameDelta = async (intervalMs = 180) => {
+    return evaluate(`(async () => {
+      const c = document.querySelector('canvas');
+      const ctx = c.getContext('2d');
+      const W = c.width, H = c.height;
+      const read = () => ctx.getImageData(0, 0, W, H).data;
+      const a = read();
+      await new Promise((r) => setTimeout(r, ${intervalMs}));
+      const b = read();
+      let diff = 0;
+      for (let i = 0; i < a.length; i += 4) {
+        if (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) > 24) diff++;
+      }
+      return diff * 4 / a.length;
+    })()`);
+  };
+
+  const measureTrueSpotlight = async (targetDesignRect) => {
+    const tr = toCanvasRect(targetDesignRect);
+    return evaluate(`(() => {
+      const c = document.querySelector('canvas');
+      const ctx = c.getContext('2d');
+      const W = c.width, H = c.height;
+      const tr = ${JSON.stringify(tr)};
+      const data = ctx.getImageData(0, 0, W, H).data;
+      let targetSum = 0, targetN = 0;
+      let otherSum = 0, otherN = 0;
+      let topSum = 0, topN = 0;
+      const topCutY = Math.round(H * 0.13);
+      for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+          const i = (y * W + x) * 4;
+          const lum = 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
+          const inTarget = x >= tr.x && x < tr.x + tr.w && y >= tr.y && y < tr.y + tr.h;
+          if (inTarget) {
+            targetSum += lum;
+            targetN++;
+          } else {
+            otherSum += lum;
+            otherN++;
+            if (y < topCutY) {
+              topSum += lum;
+              topN++;
+            }
+          }
+        }
+      }
+      const targetAvg = targetSum / Math.max(1, targetN);
+      const otherAvg = otherSum / Math.max(1, otherN);
+      const topAvg = topSum / Math.max(1, topN);
+      return {
+        targetAvg,
+        otherAvg,
+        topAvg,
+        lumRatio: targetAvg / Math.max(1, otherAvg),
+      };
+    })()`);
+  };
+
+  const d1 = detailLayout(FALLBACK_DETAIL, { ingredientIds: ['suansun', 'huasheng', 'qingcai'] });
+
+  // 1. 首次进入 ?scene=detail：初始阶段必须为 intro，大字气泡 ≥ 屏宽 0.06，跳过按钮 ≥88×88 在安全区内
+  await send('Emulation.setDeviceMetricsOverride', { width: cssW, height: cssH, deviceScaleFactor: dpr, mobile: true });
+  await send('Page.navigate', { url: origin + '/?scene=detail' });
+  await waitFor(() => evaluate('window.__lsfState && window.__labels?.has("跳过") && window.__labels?.has("你是这家螺蛳粉店的主厨！")'));
+  await delay(180);
+
+  const introState = await evaluate('window.__lsfState()');
+  assert.equal(introState.stage, 'intro', '首次进入详情页初始阶段必须是 intro');
+  assert.equal(introState.introPlayCount, 1);
+  assert.ok(d1.intro.skipBtn.w >= 88 && d1.intro.skipBtn.h >= 88, '跳过按钮命中区必须 ≥ 88×88');
+
+  const introDraw = await evaluate(`(() => {
+    const draws = (window.__textDraws || []).filter((d) => d.text === "你是这家螺蛳粉店的主厨！");
+    return draws[draws.length - 1] || null;
+  })()`);
+  assert.ok(introDraw && introDraw.cssSize >= cssW * 0.06, `开场介绍大字气泡字号不足 0.06W: ${introDraw?.cssSize}`);
+  t.diagnostic(`开场介绍主文案 CSS 字号=${introDraw.cssSize.toFixed(1)}px (≥${(cssW * 0.06).toFixed(1)}px)`);
+
+  // 截图 1：开场介绍
+  await saveV5('01-intro-opening');
+
+  // 点击「下一步」验证可逐条推进，再点「跳过」进入 customer_walk_in（绝不直接跳 cookable）
+  await tap(d1.intro.nextBtn, 120);
+  const step2State = await evaluate('window.__lsfState()');
+  assert.equal(step2State.stage, 'intro');
+  assert.equal(step2State.introStep, 1, '点下一步应推进到第 2 条开场介绍');
+
+  await tap(d1.intro.skipBtn, 40);
+  const afterSkip = await evaluate('window.__lsfState()');
+  assert.equal(afterSkip.stage, 'customer_walk_in', '点跳过后必须进入 customer_walk_in，绝不直接跳 cookable');
+  assert.equal(afterSkip.introSeen, true);
+
+  // 2. walk-in 期间：测连续帧差 ≥ 3%、拍客人走到一半截图、验证点击操作被拦截
+  await waitFor(() => evaluate('window.__lsfState && window.__lsfState().customers[0]?.entrance?.walkProgress >= 0.22'), 3000);
+  const walkMidState = await evaluate('window.__lsfState()');
+  assert.equal(walkMidState.stage, 'customer_walk_in');
+  const walkDiff = await measureWalkFrameDelta(180);
+  t.diagnostic(`walk-in 180ms 连续帧差=${(walkDiff * 100).toFixed(2)}% (≥3%), 水平总位移=${walkMidState.customers[0].drawPose.displacement.toFixed(1)}px, 时长=${walkMidState.customers[0].entrance.walkDuration}s`);
+  assert.ok(walkDiff >= 0.03, `walk-in 期间连续两帧像素差异不足 3%: ${(walkDiff * 100).toFixed(2)}%`);
+  assert.ok(walkMidState.customers[0].drawPose.displacement >= 720 * 0.20);
+  assert.ok(walkMidState.customers[0].entrance.walkDuration >= 0.6);
+
+  // 截图 2：客人走到一半
+  await saveV5('02-customer-walk-in');
+
+  // walk-in 期间点击「加汤水」必须被拦截
+  await tap(d1.actions.water, 40);
+  const blockedDuringWalk = await evaluate('window.__lsfState()');
+  assert.ok(blockedDuringWalk.notice.includes('先听听客人要什么'), 'walk-in 期间操作必须被拦截并提示');
+
+  // 3. order_reveal 期间：抓中间态 + 抓报单气泡 + 验证分步间隔 ≥ 150ms
+  await waitFor(() => evaluate('window.__lsfState && window.__lsfState().stage === "order_reveal" && window.__lsfState().customers[0]?.entrance?.revealStep >= 1'), 4000);
+  // 截图 3：订单 reveal 中间态（尚未出完整报单）
+  await saveV5('03-order-reveal-mid');
+
+  // reveal 未完成时点击「加汤水」拦截
+  await tap(d1.actions.water, 30);
+  const blockedDuringReveal = await evaluate('window.__lsfState()');
+  assert.ok(blockedDuringReveal.notice.includes('先听听客人要什么') || blockedDuringReveal.stage === 'cookable');
+
+  // 等待报单气泡出现并拍截图 4
+  await waitFor(() => evaluate('window.__lsfState && window.__lsfState().customers[0]?.entrance?.calloutVisible === true'), 4000);
+  await saveV5('04-order-callout-bubble');
+
+  // 4. 等待进入 cookable：验证 reveal 步数 ≥ 2、间隔 ≥ 150ms、演出不消耗计时、聚光全屏压暗亮度比 ≥ 1.6×
+  await waitFor(() => evaluate('window.__lsfState && window.__lsfState().stage === "cookable"'), 5000);
+  await delay(200);
+  const cookableState = await evaluate('window.__lsfState()');
+  const stamps = cookableState.customers[0].entrance.revealTimestamps;
+  assert.ok(stamps.length >= 2, `订单 reveal 步数不足 2: ${stamps.length}`);
+  for (let i = 1; i < stamps.length; i++) {
+    const gap = +(stamps[i] - stamps[i - 1]).toFixed(4);
+    assert.ok(gap >= 0.15 - 1e-6, `浏览器实测 reveal 间隔 ${gap}s 不足 150ms`);
+  }
+  assert.equal(cookableState.timeLeft, 180, '演出期间绝不可消耗倒计时');
+
+  const spotWater = await measureTrueSpotlight(d1.actions.water);
+  t.diagnostic(`真聚光(加汤水) 亮度比=${spotWater.lumRatio.toFixed(2)}x (目标${spotWater.targetAvg.toFixed(1)} vs 其余${spotWater.otherAvg.toFixed(1)}, 顶部压暗均亮=${spotWater.topAvg.toFixed(1)})`);
+  assert.ok(spotWater.lumRatio >= 1.6, `聚光阶段目标区平均亮度不足其他区×1.6: ${spotWater.lumRatio.toFixed(2)}x`);
+  assert.ok(spotWater.topAvg < spotWater.targetAvg * 0.6, `顶部非目标区也应被压暗: top=${spotWater.topAvg.toFixed(1)} vs target=${spotWater.targetAvg.toFixed(1)}`);
+
+  // 截图 5：聚光压暗（加汤水）
+  await saveV5('05-spotlight-dim');
+
+  // 推进到第 3 步（酸笋碟）再拍一张聚光压暗对照（验证不再有旧版巨型不透明大黄块）
+  await tap(d1.actions.water, 120);
+  await tap(d1.actions.noodles, 140);
+  await waitFor(() => evaluate('window.__labels && window.__labels.has("点「酸笋」加料")'), 4000);
+  await delay(140);
+  const suansunRect = d1.ingredients.find((r) => r.id === 'suansun');
+  const spotDish = await measureTrueSpotlight(suansunRect);
+  t.diagnostic(`真聚光(酸笋碟) 亮度比=${spotDish.lumRatio.toFixed(2)}x (目标${spotDish.targetAvg.toFixed(1)} vs 其余${spotDish.otherAvg.toFixed(1)})`);
+  assert.ok(spotDish.lumRatio >= 1.6, `酸笋碟聚光亮度比不足 1.6x: ${spotDish.lumRatio.toFixed(2)}x`);
+  await saveV5('06-spotlight-dish-dim');
+
+  // 5. 同实例从详情页切回 Feed 再再次进入详情页：intro 只播一次，不再重播
+  await evaluate('window.__labels.clear(); window.__lsfSwitchScene("feed")');
+  await waitFor(() => evaluate('window.__labels && window.__labels.has("螺蛳粉小店")'), 4000);
+  await evaluate('window.__labels.clear(); window.__lsfSwitchScene("detail")');
+  await delay(260);
+  const reenterState = await evaluate('window.__lsfState()');
+  const reenterLabels = await evaluate('[...window.__labels]');
+  assert.equal(reenterState.introPlayCount, 1, '再次进入详情页 introPlayCount 必须保持为 1');
+  assert.notEqual(reenterState.stage, 'intro', '再次进入详情页不得重播 intro');
+  assert.ok(!reenterLabels.includes('跳过'), '再次进入详情页不得再出现开场跳过按钮');
+
+  // 6. 第 2 关（含红叉忌口项）报单气泡截图对照
+  const d2 = detailLayout(FALLBACK_DETAIL, { ingredientIds: visibleIdsForLevel(2) });
+  await send('Page.navigate', { url: origin + '/?scene=detail&level=2' });
+  await waitFor(() => evaluate('window.__lsfState && window.__labels?.has("跳过")'));
+  await tap(d2.intro.skipBtn, 40);
+  await waitFor(() => evaluate('window.__lsfState && window.__lsfState().customers[0]?.entrance?.calloutVisible === true'), 5000);
+  await saveV5('07-reveal-avoid-redcross');
 });

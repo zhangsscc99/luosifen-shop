@@ -8,7 +8,8 @@
 
 import { createCloudProgress } from './cloud-progress.js';
 import { createKitchen } from './kitchen.js';
-import { FALLBACK_FEED, FALLBACK_DETAIL, MIN_HIT } from './layout.js';
+import { FALLBACK_FEED, FALLBACK_DETAIL, MIN_HIT, detailLayout } from './layout.js';
+import { getCustomerDrawPose } from './patrons.js';
 import { pointerToCanvasUV } from './pointer-coordinates.js';
 import { THEME } from './renderer.js';
 import { safeBox } from './safe-box.js';
@@ -87,6 +88,9 @@ const store = {
   addFeedBonus(amount) {
     kitchen.state.coins += amount;
     kitchen.state.shiftStartCoins += amount;
+    cloud.changed();
+  },
+  markIntroSeen() {
     cloud.changed();
   },
   saveProgress() {
@@ -348,6 +352,46 @@ if (browserDetail && Number.isInteger(devCustomers) && devCustomers > 1) {
   while (kitchen.state.customers.length < Math.min(devCustomers, kitchen.state.queueCap || 3)) {
     if (!kitchen.spawnCustomer()) break;
   }
+}
+if (devParams) {
+  window.__lsfSwitchScene = (sceneName) => {
+    switchScene(sceneName);
+  };
+  window.__lsfState = () => {
+    const st = kitchen.state;
+    const lay = box ? detailLayout(box, { ingredientIds: kitchen.getVisibleIngredients() }) : null;
+    return {
+      phase: st.phase,
+      stage: st.stage,
+      introSeen: st.introSeen,
+      introStep: st.introStep,
+      introPlayCount: st.introPlayCount,
+      level: st.level,
+      servedCount: st.servedCount,
+      timeLeft: st.timeLeft,
+      timerVisible: st.timerVisible,
+      notice: st.notice,
+      stageHistory: [...st.stageHistory],
+      customers: st.customers.map((c, idx) => ({
+        id: c.id,
+        name: c.name,
+        patience: c.patience,
+        maxPatience: c.maxPatience,
+        entrance: c.entrance ? {
+          stage: c.entrance.stage,
+          walkDuration: c.entrance.walkDuration,
+          walkElapsed: c.entrance.walkElapsed,
+          walkProgress: c.entrance.walkProgress,
+          revealStep: c.entrance.revealStep,
+          revealTotal: c.entrance.revealSteps.length,
+          revealTimestamps: [...c.entrance.revealTimestamps],
+          calloutVisible: c.entrance.calloutVisible,
+          calloutText: c.entrance.calloutText,
+        } : null,
+        drawPose: lay && lay.customers[idx] ? getCustomerDrawPose(c, lay.customers[idx], W) : null,
+      })),
+    };
+  };
 }
 const fallbackScene = browserDetail ? 'detail' : 'feed';
 box = layoutBox();
