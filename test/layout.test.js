@@ -88,3 +88,32 @@ test('safeBox 正确避开右侧与底部 avoidAreas', () => {
   assert.ok(box.right <= 580 + 1e-6);
   assert.ok(box.bottom <= 1200 + 1e-6);
 });
+
+test('主厨台两列三排，单排滑动与展开时所有实物、暂停、切换键都在安全区', () => {
+  for (const b of [FALLBACK_DETAIL, { left: 55, top: 200, right: 639, bottom: 1523 },
+    { left: 56, top: 196, right: 576, bottom: 1170 }, { left: 100, top: 160, right: 530, bottom: 1420 },
+    { left: 0, top: 0, right: 400, bottom: 680 }]) {
+    const d = detailLayout(b);
+    assert.equal(d.customers.length, 4);
+    assert.equal(new Set(d.pots.map(r => r.x)).size, 2);
+    assert.equal(new Set(d.pots.map(r => r.y)).size, 3);
+    assert.equal(d.ingredients.length, d.compact ? 13 - d.maxOffset : 13);
+    const reached = new Set();
+    for (let i = -1; i <= d.maxOffset; i++) {
+      const view = i < 0 ? d : detailLayout(b, i);
+      const rects = [...view.customers, ...view.pots, ...Object.values(view.actions),
+        ...view.ingredients, view.pause, view.rack];
+      assertHitRectsValid('worktop', rects, b);
+      if (i >= 0) {
+        assert.equal(new Set(view.ingredients.map(r => r.y)).size, 1);
+        view.ingredients.forEach(r => reached.add(r.id));
+      }
+      if (b.right - b.left >= 584) {
+        view.pots.forEach(r => assert.ok(r.diameter >= 242));
+        view.ingredients.forEach(r => assert.ok(r.diameter * 844 / 1560 >= 60));
+      }
+    }
+    assert.equal(reached.size, 13);
+    if (!d.compact) assert.deepEqual([...reached], d.ingredients.map(r => r.id));
+  }
+});

@@ -233,3 +233,199 @@ test('dev-only 浏览器入口（Feed / 教学关 / 正式关 / 失败重闯）�
   const retryLabels = await getLabels();
   assert.ok(retryLabels.some((l) => l.includes('已重闯第3关')), '点击重闯本关后应回到第3关并提示复位');
 });
+
+// Record painted major axes including the outline (not the hit rectangle or ears).
+function watchRims() {
+  const proto = CanvasRenderingContext2D.prototype;
+  const ellipse = proto.ellipse, stroke = proto.stroke, begin = proto.beginPath;
+  const last = new WeakMap();
+  window.rims = [];
+  proto.beginPath = function () {
+    last.delete(this);
+    return begin.call(this);
+  };
+  proto.ellipse = function (x, y, rx, ry, ...args) {
+    if (rx === 118 && ry === 68 || rx === 49 && ry === 36) last.set(this, { x, y, rx });
+    return ellipse.call(this, x, y, rx, ry, ...args);
+  };
+  proto.stroke = function (...args) {
+    const e = last.get(this);
+    if (e && this.canvas === document.querySelector('canvas')) {
+      const m = this.getTransform();
+      const point = m.transformPoint(e);
+      const width = Math.abs(m.a) * (2 * e.rx + this.lineWidth);
+      if (e.rx === 118) {
+        if (window.rims.length >= 19) window.rims = [];
+      }
+      if (width > 100) window.rims.push({ x: point.x, y: point.y, width });
+    }
+    return stroke.apply(this, args);
+  };
+}
+
+async function frameDelta() {
+  const c = document.querySelector('canvas');
+  const read = () => c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+  const a = read();
+  await new Promise(resolve => setTimeout(resolve, 200));
+  const b = read();
+  let count = 0;
+  for (let i = 0; i < a.length; i += 4) {
+    if (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) > 24) count++;
+  }
+  return count * 4 / a.length;
+}
+
+// Isolated rendering fixture in the same browser. It uses a separate kitchen
+// and canvas, so no altered save data or clock is exposed to the playable page.
+async function fullBenchFixture() {
+  const { createKitchen } = await import('/kitchen.js');
+  const { FALLBACK_DETAIL, detailLayout } = await import('/layout.js');
+  const { createScene } = await import('/scenes/detail.js');
+  let seed = 93;
+  const k = createKitchen({ initialLevel: 3, rng: () => (seed = seed * 16807 % 2147483647) / 2147483647 });
+  k.restore({ coins: 116, potsUnlocked: 6, level: 3 });
+  const canvas = document.createElement('canvas');
+  canvas.width = 720;
+  canvas.height = 1560;
+  const c = canvas.getContext('2d', { willReadFrequently: true });
+  const scene = createScene();
+  scene.mount({ canvas, box: FALLBACK_DETAIL, font: '"GameFont", "PingFang SC", sans-serif',
+    applyDesignTransform() {}, store: { kitchen: k } });
+  const advance = seconds => {
+    for (let i = 0; i < Math.round(seconds * 20); i++) scene.update(.05);
+  };
+  advance(16);
+  const rect = detailLayout(FALLBACK_DETAIL).pots[0];
+  const { drawClaypot } = await import('/cookware.js');
+  const roi = () => {
+    c.clearRect(0, 0, canvas.width, canvas.height);
+    drawClaypot(c, 'sans-serif', rect, k.state.pots[0], { animTime: 0, selected: true });
+    return c.getImageData(rect.x, rect.y, rect.w, rect.h).data;
+  };
+  const counts = [];
+  function prepare(id, who, measure) {
+    k.selectPot(id);
+    const person = k.state.customers[who];
+    k.selectCustomer(person.id);
+    k.addWater();
+    k.addNoodles();
+    const base = measure && roi();
+    const o = person.order;
+    for (const item of [...o.baseRequired, ...o.extras, ...o.garnishRequired, ...Array(o.spice).fill('chili')]) {
+      if (!k.addIngredient(item).ok) throw new Error(item);
+      if (!measure) continue;
+      advance(.25); // Compare settled food, excluding the falling portion.
+      const pixels = roi();
+      let n = 0;
+      for (let j = 0; j < pixels.length; j += 4) {
+        if (Math.abs(pixels[j] - base[j]) + Math.abs(pixels[j + 1] - base[j + 1]) +
+            Math.abs(pixels[j + 2] - base[j + 2]) > 24) n++;
+      }
+      counts.push([item, n]);
+    }
+  }
+  prepare(0, 0, true);
+  k.startCook();
+  advance(2);
+  prepare(3, 1, false);
+  k.startCook();
+  prepare(4, 2, false);
+  k.addWater(1);
+  k.addNoodles(1);
+  k.addWater(2);
+  k.selectPot(0);
+  k.selectCustomer(k.state.customers[0].id);
+  advance(3.25);
+  scene.render(c);
+  return { counts, png: canvas.toDataURL('image/png').split(',')[1] };
+}
+
+test('390px 主厨台实测、静止/沸腾帧差、实物交付、单排横滑、暂停与六锅构图', { timeout: 45000 }, async t => {
+  const origin = await serveApp(t);
+  const send = await launchChrome(t);
+  mkdirSync(shotsDir, { recursive: true });
+  await send('Page.enable');
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: '(' + observeLabels + ')();(' + watchRims + ')()' });
+  const evaluate = async expression => {
+    const { result, exceptionDetails } = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+    if (exceptionDetails) throw new Error(exceptionDetails.exception?.description || exceptionDetails.text);
+    return result.value;
+  };
+  const run = fn => evaluate('(' + fn + ')()');
+  const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const save = async name => {
+    const image = await send('Page.captureScreenshot', { format: 'jpeg', quality: 96 });
+    writeFileSync(shotsDir + '/' + name + '.jpg', Buffer.from(image.data, 'base64'));
+  };
+  const scale = 844 / 1560, dx = 195 - 360 * scale;
+  const touch = async (type, x, y) => send('Input.dispatchTouchEvent', {
+    type, touchPoints: type === 'touchEnd' ? [] : [{ x: x * scale + dx, y: y * scale, id: 1 }],
+  });
+  async function tap(r) {
+    await touch('touchStart', r.x + r.w / 2, r.y + r.h / 2);
+    await touch('touchEnd');
+    await delay(105);
+  }
+  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+  await send('Page.navigate', { url: origin + '/?scene=detail' });
+  await waitFor(() => evaluate('window.__labels?.has("加汤水")'));
+  await delay(350);
+  const stats = await run(measureCanvas);
+  t.diagnostic('390 画布非底色 ' + stats.nonBgRatio);
+  assert.ok(stats.nonBgRatio >= .95);
+  const d = detailLayout(FALLBACK_DETAIL);
+  const rims = await evaluate('window.rims');
+  const diameters = [...d.pots, ...d.ingredients].map(r => {
+    const found = rims.find(m => Math.abs(m.x / 2 - dx - (r.x + r.w / 2) * scale) < 1 &&
+      Math.abs(m.y / 2 - (r.y + r.h * .44) * scale) < 3);
+    assert.ok(found, '未测到 ' + r.id);
+    assert.ok(found.width / 2 >= (r.group ? 60 : 130));
+    return [r.id, +(found.width / 2).toFixed(2)];
+  });
+  t.diagnostic('外沿直径 CSS px ' + JSON.stringify(diameters));
+  // Chrome may switch rasterizers on repeated readbacks. Warm up before comparing.
+  await run(frameDelta);
+  const still = await run(frameDelta);
+  t.diagnostic('静止 200 ms ' + still);
+  assert.ok(still < .001);
+  const labels = await evaluate('[...window.__labels]');
+  const avoid = findAvoidedIdFromLabels(labels);
+  const spice = Number(labels.find(v => /^[123]勺辣$/.test(v))[0]);
+  const extra = labels.map(name => NAME_TO_ID[name]).find(id => d.ingredients.some(r => r.id === id && r.group === 'extra'));
+  await tap(d.pause);
+  assert.ok(await evaluate('window.__labels.has("已暂停 · 点右上角继续营业")'));
+  assert.equal(await run(frameDelta), 0);
+  await tap(d.pause);
+  await tap(d.actions.water);
+  await tap(d.actions.noodles);
+  const items = ['suansun', 'muer', 'fuzhu', 'huasheng', extra, 'cong', 'xiangcai', ...Array(spice).fill('chili')];
+  for (const id of items) if (id !== avoid) await tap(d.ingredients.find(r => r.id === id));
+  await tap(d.actions.cook);
+  await delay(1500);
+  await save('cooking');
+  await waitFor(() => evaluate('window.__labels.has("趁热交付")'), 10000);
+  await delay(1250);
+  const boil = await run(frameDelta);
+  t.diagnostic('沸腾 200 ms ' + boil);
+  assert.ok(boil > .005);
+  await save('boiling');
+  await tap(d.actions.bowl);
+  assert.ok(await evaluate('[...window.__labels].some(v => v.includes("交付给") && v.includes("成功"))'));
+  await tap(d.rack);
+  for (let i = 0; i < 2; i++) {
+    await touch('touchStart', 610, 1230);
+    await touch('touchMove', 130, 1230);
+    await touch('touchEnd');
+    await delay(100);
+  }
+  await evaluate('window.__labels.clear()');
+  await waitFor(() => evaluate('window.__labels.has("辣椒油") && window.__labels.has("展开")'));
+  assert.ok(!await evaluate('window.__labels.has("腐竹")'));
+  await delay(450);
+  await save('single-rail');
+  const full = await run(fullBenchFixture);
+  t.diagnostic('锅内相对素粉的变化像素 ' + JSON.stringify(full.counts));
+  full.counts.forEach(([, count], i) => assert.ok(count > (full.counts[i - 1]?.[1] || 0)));
+  writeFileSync(shotsDir + '/six-pots.png', Buffer.from(full.png, 'base64'));
+});

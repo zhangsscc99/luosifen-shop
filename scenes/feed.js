@@ -6,7 +6,11 @@
 
 import { singleTap, inside } from '../tap.js';
 import { feedLayout } from '../layout.js';
-import { THEME, roundRect, drawBackdrop, drawText, drawClaypot } from '../renderer.js';
+import { drawBackdrop, drawText, lettering, box, local } from '../renderer.js';
+import { drawClaypot, vessel } from '../cookware.js';
+import { storefront, worktop } from '../shop.js';
+import { character } from '../patrons.js';
+import { food, porcelain } from '../food.js';
 
 const STEPS = [
   { stage: 'empty', label: '① 点此加螺蛳汤水', hint: '开局试煮一碗中辣螺蛳粉（不要葱）', soupStep: '空锅' },
@@ -112,63 +116,41 @@ export function createScene() {
 
       app.applyDesignTransform(ctx);
 
-      // 招牌标题与金币状态
-      const signW = Math.min(340, b.box.right - b.box.left - 32);
-      ctx.fillStyle = '#3b2416';
-      roundRect(ctx, b.cx - signW / 2, b.headerY - 36, signW, 68, 18);
-      ctx.fill();
-      ctx.strokeStyle = '#ffd166';
-      ctx.lineWidth = 3;
-      ctx.stroke();
-      drawText(ctx, font, '螺蛳粉小店', b.cx, b.headerY - 2, 40, '#ffd166');
-      drawText(
-        ctx,
-        font,
-        '金币 ¥' + kitchen.coins + '  ·  已出餐 ' + (kitchen.servedCount + bowlsServed) + ' 碗  ·  ' + kitchen.potsUnlocked + '/6口锅',
-        b.cx,
-        b.subHeaderY,
-        22,
-        THEME.inkSoft,
-        'center',
-        b.box.right - b.box.left - 12
-      );
-
-      // 顾客示范订单卡
       const oc = b.orderCard;
-      ctx.fillStyle = THEME.card;
-      roundRect(ctx, oc.x, oc.y, oc.w, oc.h, 18);
-      ctx.fill();
-      ctx.strokeStyle = THEME.cardBorder;
-      ctx.lineWidth = 2.5;
-      ctx.stroke();
+      const edge = oc.y + oc.h + 26;
+      const ab = b.actionBtn;
+      storefront(ctx, b.headerY - 50, edge);
+      character(ctx, oc.x + oc.w * .2, edge, oc.w * .32, oc.h * 1.38, 1, 1);
+      worktop(ctx, edge, ab.y + ab.h + 35, ab.y + ab.h + 45);
+      box(ctx, b.cx - 165, b.headerY - 47, 330, 75, 24, '#8e3026', '#ffce76', 5);
+      lettering(ctx, font, '螺蛳粉小店', b.cx, b.headerY - 10, 47, '#ffedb0', '#542329', 305);
+      const x = oc.x + oc.w * .68;
+      const w = oc.w * .61;
+      box(ctx, x - w / 2, oc.y - 9, w, oc.h + 14, 15, '#fff1cc', '#7d3d2c', 4);
+      drawText(ctx, font, '中辣 2勺 · 不要葱', x, oc.y + 23, 28, '#a72c19', 'center', w - 12);
+      drawText(ctx, font, '金币 ¥' + kitchen.coins + ' · 已出餐 ' + (kitchen.servedCount + bowlsServed) + ' 碗', x, oc.y + 69, 23, '#723e23', 'center', w - 12);
+      drawText(ctx, font, cur.hint, x, oc.y + oc.h - 27, 22, '#6b4937', 'center', w - 14);
 
-      drawText(ctx, font, '顾客点单：中辣 2勺 · 不要葱 · 加猪脚', oc.x + oc.w / 2, oc.y + oc.h * 0.32, 24, THEME.ink, 'center', oc.w - 24);
-      ctx.fillStyle = '#fde4e4';
-      roundRect(ctx, oc.x + 22, oc.y + oc.h * 0.54, oc.w - 44, 42, 12);
-      ctx.fill();
-      drawText(ctx, font, cur.hint, oc.x + oc.w / 2, oc.y + oc.h * 0.54 + 21, 20, '#b5281c', 'center', oc.w - 60);
-
-      // 中心砂锅
-      drawClaypot(ctx, font, b.potHit, makeDemoPot(), { selected: true, animTime });
-
-      // 漂浮即时反馈文字（画布内，无 Toast/弹窗）
+      const pot = makeDemoPot();
+      drawClaypot(ctx, font, b.potHit, pot, { selected: true, animTime, demo: true });
+      for (const [i, id] of ['water', 'noodles'].entries()) {
+        vessel(ctx, font, { id, x: b.cx + (i ? 143 : -263), y: b.potHit.y + 48, w: 120, h: 135 }, pot, false);
+      }
+      const d = Math.min(117, oc.w / 4);
+      for (const [i, id] of ['suansun', 'muer', 'fuzhu', 'chili'].entries()) {
+        porcelain(ctx, b.cx + (i - 1.5) * d, ab.y - 61, d * .94);
+        food(ctx, id, b.cx + (i - 1.5) * d, ab.y - 67, d * .78);
+      }
       if (burstTimer > 0 && burstText) {
         ctx.save();
         ctx.globalAlpha = Math.min(1, burstTimer * 1.4);
-        drawText(ctx, font, burstText, b.cx, b.potHit.y - 16 - (1.2 - burstTimer) * 28, 30, '#d93223');
+        lettering(ctx, font, burstText, b.cx, b.potHit.y + burstTimer * 35, 30, '#fff8d0', '#a9311a', oc.w);
         ctx.restore();
       }
-
-      // 底部单步交互大按钮（≥ 88×88）
-      const ab = b.actionBtn;
-      const pad = pressed ? 3 : 0;
-      ctx.fillStyle = stepIndex === 4 ? '#1f9d55' : '#d9481f';
-      roundRect(ctx, ab.x + pad, ab.y + pad, ab.w - pad * 2, ab.h - pad * 2, 24);
-      ctx.fill();
-      ctx.strokeStyle = '#ffd166';
-      ctx.lineWidth = 3;
-      ctx.stroke();
-      drawText(ctx, font, cur.label, ab.x + ab.w / 2, ab.y + ab.h / 2, 28, '#fff', 'center', ab.w - 24);
+      local(ctx, b.cx, ab.y + ab.h / 2, pressed ? .96 : 1);
+      box(ctx, -ab.w / 2, -ab.h / 2, ab.w, ab.h, 38, stepIndex === 4 ? '#1f8558' : '#c4391a', '#ffd673', 5);
+      drawText(ctx, font, cur.label, 0, 0, 31, '#fff6d6', 'center', ab.w - 20);
+      ctx.restore();
     },
   };
 }

@@ -5,9 +5,7 @@
 //   - 全部控件位于 app.box 安全区内，命中区 ≥ 88×88 且互不重叠，无业务弹窗/Toast
 
 import {
-  INGREDIENT_MAP,
   MAX_POTS,
-  TRASH_LOSS,
   matchesOrder,
 } from '../kitchen.js';
 import { detailLayout } from '../layout.js';
@@ -17,10 +15,11 @@ import {
   roundRect,
   drawBackdrop,
   drawText,
-  drawClaypot,
-  drawCustomerCard,
-  drawIngredientButton,
+  lettering,
 } from '../renderer.js';
+import { drawClaypot, vessel } from '../cookware.js';
+import { storefront, worktop, hud, rail } from '../shop.js';
+import { queue } from '../patrons.js';
 
 let loadedLevels = null;
 
@@ -39,6 +38,9 @@ export async function prepareScene() {
 export function createScene() {
   let app = null;
   let animTime = 0;
+  let paused = false;
+  let offset = null;
+  let drag = null;
   let cachedBox = null;
   let cachedLayout = null;
 
@@ -46,7 +48,7 @@ export function createScene() {
     if (!app || !app.box) return null;
     if (cachedBox === app.box && cachedLayout) return cachedLayout;
     cachedBox = app.box;
-    cachedLayout = detailLayout(app.box);
+    cachedLayout = detailLayout(app.box, offset);
     return cachedLayout;
   }
 
@@ -87,6 +89,20 @@ export function createScene() {
         app.invalidate();
         return;
       }
+      return;
+    }
+
+    if (inside(p, b.pause)) {
+      paused = !paused;
+      app.invalidate();
+      return;
+    }
+    if (paused) return;
+    if (inside(p, b.rack)) {
+      offset = b.compact ? (b.offset === b.maxOffset ? 0 : Math.min(b.maxOffset, b.offset + b.ingredients.length))
+        : offset === null ? 0 : null;
+      cachedLayout = null;
+      app.invalidate();
       return;
     }
 
@@ -158,6 +174,15 @@ export function createScene() {
       app.invalidate();
       return;
     }
+    if (inside(p, b.actions.bowl)) {
+      const res = k.servePot(st.selectedPotId);
+      if (res.ok) {
+        app.store.saveProgress();
+        app.vibrate();
+      }
+      app.invalidate();
+      return;
+    }
     if (inside(p, b.actions.cook)) {
       const curPot = st.pots[st.selectedPotId];
       if (curPot && curPot.stage === 'boiling') {
@@ -191,167 +216,6 @@ export function createScene() {
       app.invalidate();
       return;
     }
-  }
-
-  function renderHud(ctx, font, b, st) {
-    const h = b.hud;
-    ctx.fillStyle = '#3b2416';
-    roundRect(ctx, h.x, h.y, h.w, h.h, 16);
-    ctx.fill();
-
-    const midY = h.y + h.h / 2;
-    const padY = 8;
-    const pillH = h.h - padY * 2;
-
-    // 1. 关卡与教学/正式模式徽章
-    const modeW = Math.floor(h.w * 0.24);
-    ctx.fillStyle = st.isTutorial ? '#1f9d55' : '#b91c1c';
-    roundRect(ctx, h.x + 8, h.y + padY, modeW, pillH, 12);
-    ctx.fill();
-    drawText(
-      ctx,
-      font,
-      '第' + st.level + '关·' + (st.isTutorial ? '教学' : '正式'),
-      h.x + 8 + modeW / 2,
-      midY,
-      20,
-      '#fff',
-      'center',
-      modeW - 10
-    );
-
-    // 2. 剩余时间
-    const timeX = h.x + 14 + modeW;
-    const timeW = Math.floor(h.w * 0.19);
-    const timeUrgent = st.timeLeft <= 12;
-    ctx.fillStyle = timeUrgent ? '#c82333' : '#573623';
-    roundRect(ctx, timeX, h.y + padY, timeW, pillH, 12);
-    ctx.fill();
-    drawText(ctx, font, '余 ' + Math.ceil(st.timeLeft) + 's', timeX + timeW / 2, midY, 20, '#fff', 'center', timeW - 8);
-
-    // 3. 金币显示
-    const coinX = timeX + timeW + 8;
-    const coinW = Math.floor(h.w * 0.24);
-    ctx.fillStyle = '#573623';
-    roundRect(ctx, coinX, h.y + padY, coinW, pillH, 12);
-    ctx.fill();
-    drawText(ctx, font, '金币 ¥' + st.coins, coinX + coinW / 2, midY, 20, '#ffd166', 'center', coinW - 8);
-
-    // 4. 目标单数 & 锅数
-    const rightX = coinX + coinW + 8;
-    const rightW = Math.max(80, h.x + h.w - rightX - 10);
-    drawText(
-      ctx,
-      font,
-      st.servedCount + '/' + st.targetServed + '单·' + st.potsUnlocked + '/' + MAX_POTS + '锅',
-      h.x + h.w - 10,
-      midY,
-      19,
-      '#f4e2ce',
-      'right',
-      rightW
-    );
-  }
-
-  function renderActionBar(ctx, font, b, st) {
-    const curPot = st.pots[st.selectedPotId];
-    const { water, noodles, cook, trash } = b.actions;
-
-    // 1. 加汤水
-    const waterReady = curPot && curPot.stage === 'empty';
-    ctx.fillStyle = waterReady ? '#d98a1c' : '#d5c7b5';
-    roundRect(ctx, water.x, water.y, water.w, water.h, 14);
-    ctx.fill();
-    if (waterReady) {
-      ctx.strokeStyle = '#ffd166';
-      ctx.lineWidth = 3;
-      ctx.stroke();
-    }
-    drawText(ctx, font, '加汤水', water.x + water.w / 2, water.y + water.h * 0.4, 24, waterReady ? '#fff' : '#7f7061');
-    drawText(ctx, font, '第一步', water.x + water.w / 2, water.y + water.h * 0.74, 15, waterReady ? '#fff2d6' : '#968779');
-
-    // 2. 加米粉
-    const noodleReady = curPot && curPot.stage === 'broth';
-    ctx.fillStyle = noodleReady ? '#c86a1f' : '#d5c7b5';
-    roundRect(ctx, noodles.x, noodles.y, noodles.w, noodles.h, 14);
-    ctx.fill();
-    if (noodleReady) {
-      ctx.strokeStyle = '#ffd166';
-      ctx.lineWidth = 3;
-      ctx.stroke();
-    }
-    drawText(ctx, font, '加米粉', noodles.x + noodles.w / 2, noodles.y + noodles.h * 0.4, 24, noodleReady ? '#fff' : '#7f7061');
-    drawText(ctx, font, '第二步', noodles.x + noodles.w / 2, noodles.y + noodles.h * 0.74, 15, noodleReady ? '#fff2d6' : '#968779');
-
-    // 3. 开火煮 / 趁热交付
-    let cookLabel = '开火煮';
-    let cookSub = '配料齐了开煮';
-    let cookBg = '#c9bdb0';
-    let cookTxt = '#6c6054';
-    if (curPot) {
-      if (curPot.stage === 'boiling') {
-        cookLabel = '趁热交付!';
-        cookSub = '倒进顾客碗中';
-        cookBg = '#1f9d55';
-        cookTxt = '#fff';
-      } else if (curPot.stage === 'cooking') {
-        cookLabel = '煮制中…';
-        cookSub = Math.max(0.1, curPot.cookDuration - curPot.cookTimer).toFixed(1) + 's 后沸腾';
-        cookBg = '#d17b18';
-        cookTxt = '#fff';
-      } else if (curPot.stage === 'spoiled') {
-        cookLabel = '做错了!';
-        cookSub = '不可交付·点垃圾桶';
-        cookBg = '#9e2a2b';
-        cookTxt = '#ffd6d6';
-      } else if (curPot.stage === 'seasoning' && curPot.subStep === 'finish') {
-        if (st.isTutorial) {
-          const garnishOk = curPot.order.garnishRequired.every((g) => curPot.added.includes(g));
-          const ready = garnishOk && curPot.chiliSpoons === curPot.order.spice;
-          cookLabel = '开火煮';
-          cookSub = ready ? '点击立即开煮!' : '先加佐料与辣油';
-          cookBg = ready ? '#df431e' : '#b86842';
-          cookTxt = '#fff';
-        } else {
-          // 正式关不提前泄露辣度是否正好达标
-          cookLabel = '开火煮';
-          cookSub = '配料齐后点此开煮';
-          cookBg = '#df431e';
-          cookTxt = '#fff';
-        }
-      }
-    }
-    ctx.fillStyle = cookBg;
-    roundRect(ctx, cook.x, cook.y, cook.w, cook.h, 14);
-    ctx.fill();
-    if (curPot && (curPot.stage === 'boiling' || (curPot.stage === 'seasoning' && curPot.subStep === 'finish'))) {
-      ctx.strokeStyle = '#ffd166';
-      ctx.lineWidth = 3;
-      ctx.stroke();
-    }
-    drawText(ctx, font, cookLabel, cook.x + cook.w / 2, cook.y + cook.h * 0.39, 25, cookTxt, 'center', cook.w - 14);
-    drawText(ctx, font, cookSub, cook.x + cook.w / 2, cook.y + cook.h * 0.75, 15, cookTxt, 'center', cook.w - 14);
-
-    // 4. 垃圾桶（永远可用；错误餐时红光高亮提示）
-    const mustTrash = curPot && (curPot.stage === 'spoiled' || curPot.stage === 'burnt');
-    ctx.fillStyle = mustTrash ? '#d62828' : '#635349';
-    roundRect(ctx, trash.x, trash.y, trash.w, trash.h, 14);
-    ctx.fill();
-    if (mustTrash) {
-      ctx.strokeStyle = '#ffd166';
-      ctx.lineWidth = 3.5;
-      ctx.stroke();
-    }
-    drawText(ctx, font, '垃圾桶', trash.x + trash.w / 2, trash.y + trash.h * 0.4, 22, '#fff');
-    drawText(
-      ctx,
-      font,
-      curPot && curPot.stage === 'burnt' ? '清糊锅' : '丢弃 -¥' + TRASH_LOSS,
-      trash.x + trash.w / 2,
-      trash.y + trash.h * 0.74,
-      15,
-      mustTrash ? '#ffe399' : '#e0d3c6'
-    );
   }
 
   function renderSettlement(ctx, font, b, st) {
@@ -518,12 +382,19 @@ export function createScene() {
       app = null;
     },
 
+    cancelPress() {
+      drag = null;
+    },
+
     onLayout() {
+      drag = null;
+      offset = null;
       cachedBox = null;
       cachedLayout = null;
     },
 
     update(dt) {
+      if (paused) return false;
       animTime += dt;
       const k = app.store.kitchen;
       const prevPhase = k.state.phase;
@@ -536,8 +407,28 @@ export function createScene() {
 
     onPointer(type, p) {
       if (!app || !app.box) return;
+      const b = getLayout();
       if (type === 'pointerdown') {
-        handleTap(p);
+        drag = null;
+        if (!paused && b.offset !== null && app.store.kitchen.state.phase === 'playing'
+            && inside(p, b.trayRect) && !inside(p, b.rack) && !inside(p, b.actions.trash)) {
+          drag = { start: p, offset: b.offset, moved: false };
+        } else handleTap(p);
+      } else if (drag && type === 'pointercancel') {
+        drag = null;
+      } else if (drag) {
+        const dx = drag.start.x - p.x;
+        if (Math.abs(dx) > 16 || Math.abs(drag.start.y - p.y) > 16) drag.moved = true;
+        const step = Math.round(dx / (b.ingredients[0].w * .72));
+        offset = Math.max(0, Math.min(b.maxOffset, drag.offset + step));
+        if (offset !== b.offset) {
+          cachedLayout = null;
+          app.invalidate();
+        }
+        if (type === 'pointerup') {
+          if (!drag.moved) handleTap(drag.start);
+          drag = null;
+        }
       }
     },
 
@@ -553,100 +444,39 @@ export function createScene() {
 
       app.applyDesignTransform(ctx);
 
-      // 结算画面
+      const counter = b.pots[0].y - 6;
+      storefront(ctx, b.hud.y, counter);
+      if (st.phase !== 'settlement') queue(ctx, font, b, st);
+      worktop(ctx, counter, b.tipBar.y, b.box.bottom);
+      hud(ctx, font, b, st, paused);
       if (st.phase === 'settlement') {
-        renderHud(ctx, font, b, st);
         renderSettlement(ctx, font, b, st);
         return;
       }
 
-      // 1. 顶部 HUD
-      renderHud(ctx, font, b, st);
-
-      // 2. 顾客排队订单区
-      const selPot = st.pots[st.selectedPotId];
-      for (let i = 0; i < b.customers.length; i++) {
-        const customer = st.customers[i] || null;
-        const canDeliver = Boolean(
-          customer && st.pots.some((pt) => pt.unlocked && pt.stage === 'boiling' && matchesOrder(pt, customer.order))
-        );
-        drawCustomerCard(ctx, font, b.customers[i], customer, {
-          selected: Boolean(customer && customer.id === st.selectedCustomerId),
-          canDeliver,
-        });
-      }
-
-      // 3. 砂锅灶台区 (3×2)
-      const nextPrice = k.nextPotPrice();
-      const canBuy = nextPrice !== null && st.coins >= nextPrice;
-      for (const potRect of b.pots) {
-        const pot = st.pots[potRect.id];
-        drawClaypot(ctx, font, potRect, pot, {
-          selected: pot.id === st.selectedPotId,
+      const price = k.nextPotPrice();
+      for (const r of b.pots) {
+        drawClaypot(ctx, font, r, st.pots[r.id], {
+          selected: r.id === st.selectedPotId,
           animTime,
-          canBuy: !pot.unlocked && pot.id === st.potsUnlocked && canBuy,
-          isTutorial: st.isTutorial,
+          next: r.id === st.potsUnlocked,
+          canBuy: r.id === st.potsUnlocked && st.coins >= price,
         });
       }
+      rail(ctx, font, b, k, paused);
+      for (const r of Object.values(b.actions)) vessel(ctx, font, r, st.pots[st.selectedPotId], st.isTutorial);
 
-      // 4. 操作与垃圾桶快捷栏
-      renderActionBar(ctx, font, b, st);
-
-      // 5. 底部固定配料区
-      ctx.fillStyle = 'rgba(255, 250, 240, 0.72)';
-      roundRect(ctx, b.trayRect.x, b.trayRect.y, b.trayRect.w, b.trayRect.h, 16);
-      ctx.fill();
-      ctx.strokeStyle = '#dec6a4';
-      ctx.lineWidth = 1.8;
-      ctx.stroke();
-
-      const headerTitles = st.isTutorial
-        ? {
-            base: '① 必配底料（先加 · 教学已标待加）',
-            extra: '② 点单加菜（教学已标待加）',
-            finish: '③ 佐料与辣油（教学模式：忌口红叉禁加 · 提示目标勺数）',
-          }
-        : {
-            base: '① 必配底料（先加 · 无提示）',
-            extra: '② 点单加菜（无提示 · 请自看顾客订单）',
-            finish: '③ 佐料与辣油（正式关无提示 · 自看忌口与辣度）',
-          };
-      for (const gh of b.groupHeaders) {
-        drawText(ctx, font, headerTitles[gh.id] || gh.title, gh.x + 12, gh.y + gh.h / 2, 16, gh.color, 'left', gh.w - 24);
-      }
-
-      for (const ingRect of b.ingredients) {
-        const item = INGREDIENT_MAP[ingRect.id];
-        const status = k.getIngredientStatus(ingRect.id, st.selectedPotId);
-        drawIngredientButton(ctx, font, ingRect, item, status);
-      }
-
-      // 6. 底部实时指引条
-      const tb = b.tipBar;
-      const toneColors = {
-        info: { bg: '#3b2416', fg: '#fff4e0' },
-        good: { bg: '#1e7e45', fg: '#ffffff' },
-        warn: { bg: '#c76f12', fg: '#ffffff' },
-        bad: { bg: '#b91c1c', fg: '#ffffff' },
-      };
-      const tone = toneColors[st.noticeTone] || toneColors.info;
-      ctx.fillStyle = tone.bg;
-      roundRect(ctx, tb.x, tb.y, tb.w, tb.h, 12);
-      ctx.fill();
-      drawText(ctx, font, st.notice, tb.x + tb.w / 2, tb.y + tb.h / 2, 19, tone.fg, 'center', tb.w - 24);
-
-      // 7. 锅上飘字即时反馈（同锅多个飘字错开垂直间距，避免重叠）
-      const perPotStack = {};
+      // Keep rapid taps from building a stack of labels over the food.
+      const seen = new Set();
       for (let i = st.popups.length - 1; i >= 0; i--) {
         const pop = st.popups[i];
-        const stackIdx = perPotStack[pop.potId] || 0;
-        perPotStack[pop.potId] = stackIdx + 1;
-        const potRect = b.pots[pop.potId] || b.pots[0];
-        const px = potRect.x + potRect.w / 2;
-        const py = potRect.y + potRect.h * 0.36 - pop.t * 46 - stackIdx * 28;
+        if (seen.has(pop.potId)) continue;
+        seen.add(pop.potId);
+        const r = b.pots[pop.potId];
         ctx.save();
         ctx.globalAlpha = Math.max(0, 1 - pop.t / 1.1);
-        drawText(ctx, font, pop.text, px, py, 22, pop.color);
+        lettering(ctx, font, pop.text, r.x + r.w / 2, r.y + r.h * .32 - pop.t * 35,
+          25, '#fff6ab', '#822716', r.w - 10);
         ctx.restore();
       }
     },
