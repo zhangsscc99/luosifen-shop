@@ -74,7 +74,17 @@ function layoutBox() {
 }
 
 // ---------------- 共享状态（Feed 与详情页共用） ----------------
-const kitchen = createKitchen();
+const earlyDevParams = !window.GameGlobal && !window.tt ? new URLSearchParams(window.location.search) : null;
+const devSeed = earlyDevParams ? Number(earlyDevParams.get('seed')) : NaN;
+let devRng = undefined;
+if (Number.isInteger(devSeed)) {
+  let s = devSeed >>> 0;
+  devRng = () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 0x100000000;
+  };
+}
+const kitchen = createKitchen(devRng ? { rng: devRng } : {});
 const cloud = createCloudProgress(
   () => kitchen.snapshot(),
   (data) => {
@@ -332,6 +342,18 @@ const devParams = !window.GameGlobal && !window.tt ? new URLSearchParams(window.
 const browserDetail = Boolean(
   devParams && (window.location.hash === '#detail' || devParams.get('scene') === 'detail')
 );
+const devUnlock = devParams ? devParams.get('unlock') : null;
+if (browserDetail && devUnlock) {
+  const ids = devUnlock === 'all'
+    ? ['muer', 'cong', 'chili', 'qingcai', 'ludan', 'xiangcai', 'suandoujiao', 'luosirou', 'yazhang', 'zhujiao']
+    : devUnlock.split(',').map((s) => s.trim()).filter(Boolean);
+  for (const id of ids) {
+    if (!kitchen.state.unlockedIngredients.includes(id)) {
+      kitchen.state.unlockedIngredients.push(id);
+    }
+  }
+  kitchen.state.shiftStartUnlockedIngredients = [...kitchen.state.unlockedIngredients];
+}
 const devLevel = devParams ? Number(devParams.get('level')) : NaN;
 if (browserDetail && Number.isInteger(devLevel) && devLevel >= 1) {
   kitchen.startLevel(devLevel);
@@ -342,10 +364,27 @@ if (browserDetail && Number.isInteger(devCoins) && devCoins > 0) {
   kitchen.state.shiftStartCoins = devCoins;
 }
 const devPots = devParams ? Number(devParams.get('pots')) : NaN;
-if (browserDetail && Number.isInteger(devPots) && devPots >= 2 && devPots <= 6) {
+if (browserDetail && Number.isInteger(devPots) && devPots >= 1 && devPots <= 6) {
   kitchen.state.potsUnlocked = devPots;
   kitchen.state.shiftStartPotsUnlocked = devPots;
-  for (let i = 0; i < devPots; i++) kitchen.state.pots[i].unlocked = true;
+  for (let i = 0; i < kitchen.state.pots.length; i++) kitchen.state.pots[i].unlocked = i < devPots;
+}
+const devOrder = devParams ? Number(devParams.get('order')) : NaN;
+if (browserDetail && Number.isInteger(devOrder) && devOrder >= 2 && kitchen.state.level === 1) {
+  kitchen.state.servedCount = devOrder - 1;
+  kitchen.state.customers = [];
+  kitchen.spawnCustomer();
+}
+const devShop = devParams ? devParams.get('shop') : null;
+if (browserDetail && devShop === '1') {
+  kitchen.state.introSeen = true;
+  kitchen.state.stage = 'cookable';
+  const targetEarned = kitchen.state.coins > 0 ? kitchen.state.coins : 160;
+  kitchen.state.shiftStartCoins = 0;
+  kitchen.state.levelRevenue = targetEarned;
+  kitchen.state.servedCount = 5;
+  kitchen.state.coins = targetEarned;
+  kitchen.finishLevel('tutorial_complete');
 }
 const devCustomers = devParams ? Number(devParams.get('customers')) : NaN;
 if (browserDetail && Number.isInteger(devCustomers) && devCustomers > 1) {
@@ -367,16 +406,28 @@ if (devParams) {
       introStep: st.introStep,
       introPlayCount: st.introPlayCount,
       level: st.level,
+      coins: st.coins,
+      potsUnlocked: st.potsUnlocked,
+      pots: kitchen.getUnlockedPots().map((p) => ({ id: p.id, stage: p.stage })),
+      unlockedIngredients: kitchen.getUnlockedIngredients(),
+      visibleIngredients: kitchen.getVisibleIngredients(),
       servedCount: st.servedCount,
       timeLeft: st.timeLeft,
       timerVisible: st.timerVisible,
       notice: st.notice,
+      settlement: st.settlement ? { ...st.settlement } : null,
       stageHistory: [...st.stageHistory],
       customers: st.customers.map((c, idx) => ({
         id: c.id,
         name: c.name,
         patience: c.patience,
         maxPatience: c.maxPatience,
+        order: c.order ? {
+          required: [...(c.order.required || [])],
+          avoid: [...(c.order.avoid || [])],
+          spice: c.order.spice,
+          extras: [...(c.order.extras || [])],
+        } : null,
         entrance: c.entrance ? {
           stage: c.entrance.stage,
           walkDuration: c.entrance.walkDuration,

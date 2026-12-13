@@ -69,8 +69,9 @@ test('详情页所有命中区（顾客卡/6口锅/翻页键/操作栏/垃圾桶
       }
     }
 
-    // 结算页按钮命中区校验（通关双按钮 + 失败重闯按钮）
+    // 结算页按钮命中区校验（通关解锁配菜+买锅+下一关三按钮 + 失败重闯按钮）
     const settlementRects = [
+      { ...d.settlement.unlockIngBtn, label: 'settlement-unlockIng' },
       { ...d.settlement.buyPotBtn, label: 'settlement-buyPot' },
       { ...d.settlement.nextLevelBtn, label: 'settlement-nextLevel' },
     ];

@@ -108,28 +108,29 @@ function filling(c, p, t, boiling, hot) {
   c.restore();
 }
 
-// 2D 平涂手绘陶土锅盖（未购砂锅状态）
-function lid(c, font, p, canBuy, next) {
-  oval(c, 0, 1, 108, 61, '#4c2c28', '#b87049', 3);
-  // 平涂红陶色盖面 + 右下平涂暗部新月 + 左上手绘高光弧
-  oval(c, 0, -6, 103, 59, '#c96f43', ink, 3.8);
-  path(c, '#9a492c', null, 0,
-    [101, -6], [96, 36, 20, 56, -54, 42], [18, 34, 78, 12, 101, -6]);
-  oval(c, 0, -10, 91, 49, null, '#e89d65', 2.8);
-  oval(c, 0, -15, 80, 42, null, '#7f3926', 2.4);
-  line(c, '#ffd89e', 5, [-82, -26], [-74, -42, -46, -49]);
-  // 陶土盖钮
-  oval(c, 0, -32, 31, 15, '#6d3726');
-  box(c, -19, -52, 38, 26, 9, '#573632', ink, 3);
-  oval(c, 0, -50, 24, 12, '#6f473f', ink, 3);
-  line(c, '#e8b58a', 3, [-14, -52], [-6, -59, 9, -56]);
-  if (!next) {
-    box(c, -10, -60, 20, 18, 8, null, gold, 3);
-    box(c, -15, -51, 30, 19, 5, '#e29843', ink, 2.4);
-    line(c, ink, 3.5, [0, -45], [0, -39]);
+// 2D 平涂手绘空灶位 / 购买位（未购砂锅状态：清晰呈现为空灶槽，绝不画成带盖的成品锅）
+function emptySlot(c, font, p, canBuy, next) {
+  // 外沿保持 rx=118, ry=68 以便 6 位横排视觉尺寸与验收精确采样
+  oval(c, 0, 1, 118, 68, '#463736', canBuy ? gold : (next ? '#d89b52' : '#7a635a'), canBuy ? 4.8 : 3.8);
+  oval(c, 0, 1, 102, 56, '#2d2324', next ? '#9c6c46' : '#584440', 2.6);
+  oval(c, 0, 4, 84, 43, '#231a1c', '#4b3b39', 2);
+  // 灶圈十字炉架示意（一眼认出是空灶位）
+  for (const [x1, y1, x2, y2] of [[-70, 4, -36, 4], [36, 4, 70, 4], [0, -34, 0, -18], [0, 22, 0, 38]]) {
+    line(c, '#5c4b4a', 5.5, [x1, y1], [x2, y2]);
   }
-  if (canBuy) oval(c, 0, -7, 104, 60, null, gold, 5);
-  lettering(c, font, (next ? '+ ¥' : '¥') + POT_PRICES[p.id], 0, -1, 29, canBuy ? gold : '#fff4d2', '#5b271c', 145);
+  if (next) {
+    // 下一口可购锅位：居中绘制醒目「+」与价格徽章
+    oval(c, 0, -16, 26, 20, canBuy ? '#f59f00' : '#6f422b', canBuy ? '#fff3a8' : '#d89b52', 3);
+    line(c, canBuy ? '#fffef0' : '#ffe8b8', 5.5, [-10, -16], [10, -16]);
+    line(c, canBuy ? '#fffef0' : '#ffe8b8', 5.5, [0, -25], [0, -7]);
+    lettering(c, font, '+ ¥' + POT_PRICES[p.id], 0, 20, 28, canBuy ? gold : '#fff4d2', '#4a1f16', 148);
+  } else {
+    // 后续待解锁空灶位：小锁头 + 价格
+    box(c, -10, -30, 20, 16, 7, null, '#c9b59a', 3);
+    box(c, -14, -22, 28, 18, 5, '#8c694b', ink, 2.4);
+    line(c, ink, 3.2, [0, -16], [0, -10]);
+    lettering(c, font, '¥' + POT_PRICES[p.id], 0, 18, 25, '#e8d7bc', '#3a221c', 140);
+  }
 }
 
 export function drawClaypot(c, font, r, p, { selected, animTime: t, canBuy, next, demo, guideHighlight }) {
@@ -138,7 +139,21 @@ export function drawClaypot(c, font, r, p, { selected, animTime: t, canBuy, next
   const hot = boiling || p.stage === 'cooking';
   const bad = p.stage === 'spoiled' || p.stage === 'burnt';
   local(c, r.x + r.w / 2, r.y + r.h * 0.45, d / 240, Math.min(d / 240, r.h / 192));
-  hob(c, hot, t);
+  hob(c, p.unlocked && hot, t);
+
+  if (!p.unlocked) {
+    emptySlot(c, font, p, canBuy, next);
+    if (!demo) {
+      const label = next ? ('买第' + (p.id + 1) + '口锅') : ((p.id + 1) + ' 号空位');
+      const w = label.length > 5 ? 152 : 114;
+      box(c, -w / 2, 56, w, 33, 14,
+        canBuy ? '#e59216' : (next ? '#6e3b24' : '#4a3532'),
+        canBuy ? '#fff4a6' : '#c99768', 2.6);
+      drawText(c, font, label, 0, 73, 21, canBuy ? '#fffef2' : '#f5e2c2', 'center', w - 10);
+    }
+    c.restore();
+    return;
+  }
 
   // 2D 平涂手绘陶土砂锅：红陶底脚 + 暖深褐釉面锅身 + 赛璐璐暗面 + 双锅耳
   oval(c, 0, 24, 111, 57, '#bf6436', ink, 3.8);
@@ -176,8 +191,6 @@ export function drawClaypot(c, font, r, p, { selected, animTime: t, canBuy, next
   line(c, '#fff6d1', 4, [-26, -63], [-12, -64]);
   line(c, '#e6b180', 3, [64, 45], [93, 33, 102, 19]);
 
-  if (!p.unlocked) lid(c, font, p, canBuy, next);
-
   if (selected || boiling || bad || guideHighlight) {
     const pulse = guideHighlight ? 5.2 : 4.2;
     const ringColor = bad ? '#ff482b' : boiling ? '#56f09f' : '#ffde4d';
@@ -189,7 +202,6 @@ export function drawClaypot(c, font, r, p, { selected, animTime: t, canBuy, next
 
   if (!demo) {
     let label = (p.id + 1) + ' 号锅';
-    if (!p.unlocked) label = next ? '买新砂锅' : (p.id + 1) + ' 号锅';
     if (p.stage === 'cooking') label = '开煮 ' + (p.cookDuration - p.cookTimer).toFixed(1) + 's';
     if (boiling) label = '出锅 ' + p.boilTimer.toFixed(1) + 's';
     if (bad) label = p.stage === 'burnt' ? '糊锅' : '做错了·丢垃圾桶';

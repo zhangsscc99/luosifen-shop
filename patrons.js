@@ -1,6 +1,6 @@
 // 2D 平涂手绘 Q 版顾客立绘（8 套差异化外观轮换，占屏高 ≥16.5%）与竖长点单卡。
 import { local, line, oval, path, box, drawText } from './renderer.js';
-import { INGREDIENT_MAP, matchesOrder } from './kitchen.js';
+import { INGREDIENT_MAP, matchesOrder, formatOrderSpec } from './kitchen.js';
 import { food, noodles, porcelain } from './food.js';
 
 const ink = '#3f2128';
@@ -263,7 +263,155 @@ export function character(c, x, bottom, width, height, index, patience, pose = n
   c.restore();
 }
 
-function ticket(c, font, r, customer, selected, ready, timerVisible = true) {
+function chunkNames(names, perLine = 2) {
+  const lines = [];
+  for (let i = 0; i < names.length; i += perLine) {
+    lines.push(names.slice(i, i + perLine).join('、'));
+  }
+  return lines;
+}
+
+// 宽幅正面订单卡（单客教学模式 queueCap === 1：清晰展示「三样都要」或「要：X、Y / 不要：Z」）
+function wideTicket(c, font, r, boxRect, customer, selected, ready, timerVisible = true, chiliUnlocked = false) {
+  const ratio = customer ? customer.patience / customer.maxPatience : 1;
+  const edge = ready ? '#138c67' : selected ? '#c4371d' : '#854e32';
+  const cardX = Math.round(r.x + r.w * 0.72);
+  const cardY = Math.round(r.y + 8);
+  const cardW = Math.max(260, Math.min(468, Math.round(boxRect.right - cardX - 8)));
+  const cardH = Math.max(180, Math.round(r.h - 16));
+
+  // 纸卡阴影 + 2D 平涂奶白底 + 左侧小尖角指向顾客 + 顶部夹子
+  box(c, cardX + 4, cardY + 5, cardW, cardH, 16, 'rgba(84, 34, 26, 0.24)');
+  box(c, cardX, cardY, cardW, cardH, 16, '#fff9e6', edge, 3.6);
+  box(c, cardX + 4, cardY + cardH - 22, cardW - 8, 18, 8, '#f7e4b6');
+  const tipY = cardY + cardH * 0.56;
+  path(c, '#fff9e6', edge, 3, [cardX + 1, tipY - 12], [cardX - 15, tipY], [cardX + 1, tipY + 12]);
+  line(c, '#fff9e6', 5, [cardX + 2, tipY - 10], [cardX + 2, tipY + 10]);
+  box(c, cardX + cardW * 0.5 - 32, cardY - 6, 64, 13, 6, edge, '#522622', 2.2);
+
+  // 右侧竖向耐心条
+  const barX = cardX + cardW - 20;
+  const barY = cardY + 14;
+  const barH = cardH - 28;
+  const ent = customer.entrance;
+  const revealing = Boolean(ent && ent.stage === 'order_reveal');
+  if (timerVisible && !revealing) {
+    box(c, barX, barY, 10, barH, 5, '#8f4d28');
+    const fh = Math.max(4, (barH - 4) * ratio);
+    box(c, barX + 2, barY + barH - 2 - fh, 6, fh, 3, ratio < 0.25 ? '#f24324' : '#ffda24');
+  } else {
+    box(c, barX, barY, 10, barH, 5, '#8a918e');
+    box(c, barX + 2, barY + 2, 6, barH - 4, 3, '#a7c2b6');
+  }
+
+  const { order } = customer;
+  const spec = formatOrderSpec(order);
+  const revealedSteps = revealing ? ent.revealSteps.slice(0, ent.revealStep) : null;
+  const showPositive = !revealing || revealedSteps.some((s) => s.kind === 'main' || s.kind === 'required');
+  const showAvoid = !revealing || revealedSteps.some((s) => s.kind === 'avoid');
+  const showSpice = !revealing || revealedSteps.some((s) => s.kind === 'spice');
+  const revealedAvoid = revealing
+    ? revealedSteps.filter((s) => s.kind === 'avoid').map((s) => s.itemId)
+    : spec.avoid;
+
+  const innerX = cardX + 14;
+  const innerW = cardW - 44;
+
+  // 顶部栏：顾客名 + 醒目状态徽章（三样都要 / 全部都要 / 少一样 / 出餐）
+  const headerH = 34;
+  const headerY = cardY + 12;
+  const nameW = 94;
+  box(c, innerX, headerY, nameW, headerH, 10, ready ? '#138c67' : '#c93c23');
+  drawText(c, font, ready ? '可出餐!' : customer.name, innerX + nameW / 2, headerY + headerH / 2, 22, '#ffffff', 'center', nameW - 10);
+
+  const badgeX = innerX + nameW + 10;
+  const badgeW = innerW - nameW - 10;
+  const badgeText = !showPositive
+    ? '正在点单…'
+    : spec.isThreeAll
+      ? '三样都要'
+      : spec.isAll
+        ? '全部都要'
+        : ('少' + spec.avoid.length + '样 · 正反看清');
+  const badgeBg = !showPositive ? '#efe0c0' : (spec.isAll ? '#1b8a61' : '#d96b1f');
+  const badgeColor = !showPositive ? '#7c4c2a' : '#fffef2';
+  box(c, badgeX, headerY, badgeW, headerH, 10, badgeBg, '#5a2d1c', 2);
+  drawText(c, font, badgeText, badgeX + badgeW / 2, headerY + headerH / 2, 22, badgeColor, 'center', badgeW - 14);
+
+  const bodyTop = headerY + headerH + 10;
+  const bodyH = cardY + cardH - bodyTop - 12;
+
+  if (!showPositive) {
+    drawText(c, font, '客人正在开口报单…', innerX + innerW / 2, bodyTop + bodyH / 2, 24, '#8c5332', 'center', innerW - 12);
+    return;
+  }
+
+  const hasAvoidRow = spec.avoid.length > 0 && showAvoid;
+  const showSpicePill = (order.spice > 0 && showSpice) || (chiliUnlocked && order.spice === 0 && showSpice);
+  const avoidH = hasAvoidRow ? Math.min(54, Math.max(44, bodyH * 0.34)) : 0;
+  const spiceH = showSpicePill ? 30 : 0;
+  const gap = (hasAvoidRow ? 8 : 0) + (showSpicePill ? 6 : 0);
+  const wantH = Math.max(66, bodyH - avoidH - spiceH - gap);
+
+  // 正面「要：」面板（严格根据 order.required 生成）
+  box(c, innerX, bodyTop, innerW, wantH, 12, '#eaf7ef', '#1f8a60', 2.8);
+
+  // 小食材图标排（展示 order.required 中的每一味配菜）
+  const reqIds = spec.required;
+  const iconCount = Math.min(reqIds.length, 6);
+  const tallBox = wantH >= 128;
+  const iconSize = tallBox ? 68 : (wantH >= 96 ? 52 : 38);
+  const iconY = bodyTop + (tallBox ? wantH * 0.42 : (wantH >= 96 ? 34 : 24));
+  if (iconCount > 0) {
+    const step = Math.min(tallBox ? 116 : 92, (innerW - 24) / Math.max(1, iconCount));
+    const startCx = innerX + innerW / 2 - ((iconCount - 1) * step) / 2;
+    for (let i = 0; i < iconCount; i++) {
+      const id = reqIds[i];
+      const cx = startCx + i * step;
+      porcelain(c, cx, iconY, iconSize, '#236996');
+      food(c, id, cx, iconY - 2, iconSize * 0.80);
+    }
+  }
+
+  // 正面文字明确列出全部 order.required 名称
+  const textY = bodyTop + wantH - (tallBox ? 28 : (wantH >= 96 ? 22 : 18));
+  drawText(
+    c,
+    font,
+    spec.requiredText,
+    innerX + innerW / 2,
+    textY,
+    reqIds.length <= 3 ? (tallBox ? 27 : 25) : 21,
+    '#105239',
+    'center',
+    innerW - 18
+  );
+
+  let cursorY = bodyTop + wantH + 8;
+
+  // 忌口「不要：」行（仅在有忌口时紧跟正面「要：」下方，红底红叉醒目对照）
+  if (hasAvoidRow && revealedAvoid.length > 0) {
+    box(c, innerX, cursorY, innerW, avoidH, 12, '#fff0ee', '#d62828', 2.8);
+    const ix = innerX + 28;
+    const iy = cursorY + avoidH / 2;
+    oval(c, ix, iy, 14, 14, '#ffd6d2', '#d62828', 2.2);
+    line(c, '#d62828', 4.2, [ix - 7, iy - 7], [ix + 7, iy + 7]);
+    line(c, '#d62828', 4.2, [ix + 7, iy - 7], [ix - 7, iy + 7]);
+    const avoidLabel = '不要：' + revealedAvoid.map((id) => INGREDIENT_MAP[id]?.name || id).join('、');
+    drawText(c, font, avoidLabel, innerX + 52, iy + 1, 24, '#b91b19', 'left', innerW - 62);
+    cursorY += avoidH + 6;
+  }
+
+  // 辣度行（仅当已解锁辣椒油或订单含辣时展示；第 1 关不加辣度、不显示辣度杂项）
+  if (showSpicePill) {
+    const isHot = order.spice > 0;
+    box(c, innerX, cursorY, innerW, spiceH, 10, isHot ? '#fff1ed' : '#eef7f3', isHot ? '#d94816' : '#1c785c', 2);
+    const spiceLabel = isHot ? (order.spice + '勺辣（' + spec.spiceText + '）') : '不加辣';
+    drawText(c, font, spiceLabel, innerX + innerW / 2, cursorY + spiceH / 2 + 1, 20, isHot ? '#ab2113' : '#1c785c', 'center', innerW - 16);
+  }
+}
+
+function ticket(c, font, r, customer, selected, ready, timerVisible = true, chiliUnlocked = false) {
   const ratio = customer ? customer.patience / customer.maxPatience : 1;
   const edge = ready ? '#138c67' : selected ? '#c4371d' : '#854e32';
   const tsy = (r.h - 26) / 248;
@@ -283,25 +431,23 @@ function ticket(c, font, r, customer, selected, ready, timerVisible = true) {
     line(c, '#d49658', 2, [-26, -26], [26, -26]);
     porcelain(c, 0, -169, 64);
     noodles(c, 0, -172, 53);
-    food(c, 'qingcai', 10, -178, 26);
-    food(c, ['zhujiao', 'ludan', 'luosirou', 'huasheng'][r.index], -12, -167, 26);
+    food(c, 'suansun', 10, -178, 26);
+    food(c, ['fuzhu', 'huasheng', 'suansun', 'fuzhu'][r.index % 4], -12, -167, 26);
     for (const [j, v] of [...'点餐中'].entries()) drawText(c, font, v, 0, -116 + j * 31, 24, '#925431');
     c.restore();
     return;
   }
 
   const { order } = customer;
+  const spec = formatOrderSpec(order);
   const ent = customer.entrance;
   const revealing = Boolean(ent && ent.stage === 'order_reveal');
   const revealedSteps = revealing ? ent.revealSteps.slice(0, ent.revealStep) : null;
-  const showMain = !revealing || revealedSteps.some((s) => s.kind === 'main');
-  const showSpice = !revealing || revealedSteps.some((s) => s.kind === 'spice' || (s.kind === 'main' && s.spice !== undefined));
-  const revealedExtras = revealing
-    ? revealedSteps.filter((s) => s.kind === 'extra').map((s) => s.itemId)
-    : order.extras;
+  const showPositive = !revealing || revealedSteps.some((s) => s.kind === 'main' || s.kind === 'required');
+  const showSpice = !revealing || revealedSteps.some((s) => s.kind === 'spice');
   const revealedAvoid = revealing
     ? revealedSteps.filter((s) => s.kind === 'avoid').map((s) => s.itemId)
-    : order.avoid;
+    : spec.avoid;
 
   // 竖向耐心条（第 1、2 教学单未引入倒计时或演出中，显示柔和常绿静态条）
   if (timerVisible && !revealing) {
@@ -317,54 +463,47 @@ function ticket(c, font, r, customer, selected, ready, timerVisible = true) {
   if (ready || selected) box(c, -35, -230, 58, 25, 7, ready ? '#138c67' : '#c93c23');
   drawText(c, font, ready ? '出餐' : customer.name, x, -217, 21, ready || selected ? '#ffffff' : ink, 'center', 55);
 
-  const pair = order.extras.length > 1;
-  if (showMain) {
-    if (order.extras.length === 0 || (revealing && revealedExtras.length === 0)) {
-      const y = -172;
-      porcelain(c, x, y, 56);
-      noodles(c, x, y - 2, 46);
-      food(c, 'suansun', x, y - 4, 24);
-      drawText(c, font, '招牌原味', x, y + 31, 18, ink, 'center', 57);
-    } else {
-      for (const [i, id] of revealedExtras.entries()) {
-        const y = pair ? -187 + i * 51 : -172;
-        porcelain(c, x, y, pair ? 42 : 56);
-        food(c, id, x, y - 2, pair ? 38 : 49);
-        drawText(c, font, INGREDIENT_MAP[id].name, x, y + (pair ? 23 : 31), 18, ink, 'center', 57);
-      }
-    }
+  // 正面列出 order.required（全关卡全配料均正面写清「要哪些」）
+  if (showPositive) {
+    const reqLines = chunkNames(spec.requiredNames, 2).slice(0, 4);
+    const wantBoxH = Math.min(112, 26 + reqLines.length * 20);
+    box(c, -36, -201, 59, wantBoxH, 7, '#eaf7ef', '#1f8a60', 1.8);
+    const topTag = spec.isThreeAll ? '三样都要' : spec.isAll ? '全部都要' : '要：';
+    drawText(c, font, topTag, x, -189, 15, '#105c40', 'center', 56);
+    reqLines.forEach((lineTxt, idx) => {
+      drawText(c, font, lineTxt, x, -170 + idx * 19, 15, ink, 'center', 56);
+    });
   } else {
     drawText(c, font, '点单中…', x, -152, 18, '#8c5332', 'center', 57);
   }
 
-  const sy = pair ? -86 : -104;
-  if (showSpice) {
+  // 辣度（仅已解锁辣椒油或本单含辣时绘制）
+  const sy = -78;
+  if (showSpice && (order.spice > 0 || chiliUnlocked)) {
     if (order.spice > 0) {
       for (let i = 0; i < order.spice; i++) {
-        const dx = x + (i - (order.spice - 1) / 2) * 18;
-        line(c, '#8b4430', 5, [dx, sy], [dx + 8, sy - 14]);
-        oval(c, dx, sy, 9, 10, '#e62d17', '#862717', 1.8);
-        oval(c, dx - 2, sy - 3, 3.8, 2, '#ffdf78');
+        const dx = x + (i - (order.spice - 1) / 2) * 16;
+        line(c, '#8b4430', 4, [dx, sy], [dx + 6, sy - 11]);
+        oval(c, dx, sy, 7.5, 8.5, '#e62d17', '#862717', 1.6);
+        oval(c, dx - 1.5, sy - 2.5, 3, 1.5, '#ffdf78');
       }
-      drawText(c, font, order.spice + '勺辣', x, sy + 21, 19, '#ab2113');
+      drawText(c, font, order.spice + '勺辣', x, sy + 18, 17, '#ab2113', 'center', 58);
     } else {
-      drawText(c, font, '不加辣', x, sy + 14, 19, '#1c785c');
+      drawText(c, font, '不加辣', x, sy + 10, 17, '#1c785c', 'center', 58);
     }
   }
 
+  // 忌口补充项（正反写明：不要：XXX）
   revealedAvoid.forEach((id, i) => {
-    const y = -39 + i * 23;
-    if (i === 0 && !pair) {
-      line(c, '#b72b23', 3, [x - 5, -67], [x + 5, -57]);
-      line(c, '#b72b23', 3, [x + 5, -67], [x - 5, -57]);
-    }
-    drawText(c, font, '不要' + INGREDIENT_MAP[id].name, x, y, 18, '#b91b19', 'center', 63);
+    const y = -39 + i * 22;
+    drawText(c, font, '不要：' + INGREDIENT_MAP[id].name, x, y, 16, '#b91b19', 'center', 61);
   });
   c.restore();
 }
 
 export function queue(c, font, b, state, animTime = 0) {
   const serialOne = state.queueCap === 1;
+  const chiliUnlocked = state.unlockedIngredients.includes('chili');
   const slots = serialOne ? b.customers.slice(0, 1) : b.customers;
   for (const r of slots) {
     const person = state.customers[r.index];
@@ -387,7 +526,11 @@ export function queue(c, font, b, state, animTime = 0) {
 
     // 走路途中不显示完整订单卡；进入 order_reveal / cookable 后才展示订单卡
     if (!pose || pose.stage !== 'customer_walk_in') {
-      ticket(c, font, r, person, person?.id === state.selectedCustomerId, ready, state.timerVisible !== false);
+      if (serialOne && person) {
+        wideTicket(c, font, r, b.box, person, person.id === state.selectedCustomerId, ready, state.timerVisible !== false, chiliUnlocked);
+      } else {
+        ticket(c, font, r, person, person?.id === state.selectedCustomerId, ready, state.timerVisible !== false, chiliUnlocked);
+      }
     }
   }
 }

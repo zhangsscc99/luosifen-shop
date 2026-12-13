@@ -393,8 +393,8 @@ export function potPager(c, font, b, kitchen, animTime = 0) {
     let fill = '#5d3e38';
     let rim = '#b9835b';
     if (!pot.unlocked) {
-      fill = '#b4623c';
-      rim = '#6e3422';
+      fill = '#3f2e2c';
+      rim = i === st.potsUnlocked ? '#f0b654' : '#7b6258';
     } else if (pot.stage === 'boiling') {
       fill = Math.sin(animTime * 10) > 0 ? '#1ea66d' : '#28c780';
       rim = '#fff7a6';
@@ -410,13 +410,14 @@ export function potPager(c, font, b, kitchen, animTime = 0) {
     }
 
     oval(c, cx, cy, Math.min(sw * 0.44, 24), Math.min(slotH * 0.42, 15), fill, selected ? '#ffdf4d' : rim, selected ? 3.2 : 2.2);
-    drawText(c, font, String(i + 1), cx, cy + 1, 17, pot.unlocked ? '#fff9df' : '#422019');
+    const slotText = pot.unlocked ? String(i + 1) : (i === st.potsUnlocked ? '+' : String(i + 1));
+    drawText(c, font, slotText, cx, cy + 1, 17, pot.unlocked ? '#fff9df' : (i === st.potsUnlocked ? '#ffd84d' : '#b79f90'));
   }
 
   // 底部横排标识说明（清晰落在边框内不压线）
   const rangeText = b.maxPotOffset > 0
-    ? ('6口砂锅横排 · 第' + (b.potOffset + 1) + '-' + (b.potOffset + b.visiblePotCount) + '口（可左右滑/点选）')
-    : '6口砂锅全景横排（1-6号）';
+    ? ('已开 ' + st.potsUnlocked + '/' + MAX_POTS + ' 口锅 · 横排第' + (b.potOffset + 1) + '-' + (b.potOffset + b.visiblePotCount) + '位（可左右滑/买锅）')
+    : ('已开 ' + st.potsUnlocked + '/' + MAX_POTS + ' 口锅 · 6位全景横排');
   drawText(c, font, rangeText, bar.x + bar.w / 2, bar.y + bar.h - 17, 15, '#ffe7a6', 'center', bar.w - 16);
 }
 
@@ -633,15 +634,15 @@ function drawIntroMiniVisual(c, font, kind, cx, cy, width) {
   const pillW = Math.min(width - 28, 560);
   box(c, cx - pillW / 2, cy - 52, pillW, 104, 18, '#faeed2', '#d79b52', 2.8);
   if (kind === 'storefront') {
-    // 门面招牌 + 砂锅徽章
+    // 门面开局固定 3 样基础配菜（酸笋 / 腐竹 / 花生）
     porcelain(c, cx - 150, cy, 74, '#236996');
     food(c, 'suansun', cx - 150, cy - 2, 48);
-    porcelain(c, cx, cy, 78, '#c14a37');
-    food(c, 'ludan', cx, cy - 2, 50);
-    porcelain(c, cx + 150, cy, 74, '#138974');
-    food(c, 'cong', cx + 150, cy - 2, 46);
+    porcelain(c, cx, cy, 78, '#236996');
+    food(c, 'fuzhu', cx, cy - 2, 50);
+    porcelain(c, cx + 150, cy, 74, '#236996');
+    food(c, 'huasheng', cx + 150, cy - 2, 46);
   } else if (kind === 'flow') {
-    const steps = ['1.加汤', '2.加粉', '3.配料', '4.开火', '5.出餐'];
+    const steps = ['1.加汤', '2.加粉', '3.配菜', '4.开火', '5.出餐'];
     const sw = (pillW - 24) / steps.length;
     steps.forEach((label, i) => {
       const sx = cx - pillW / 2 + 12 + i * sw + 4;
@@ -649,25 +650,24 @@ function drawIntroMiniVisual(c, font, kind, cx, cy, width) {
       drawText(c, font, label, sx + (sw - 8) / 2, cy + 1, 22, '#fffef2', 'center', sw - 14);
     });
   } else if (kind === 'rules') {
-    // 红叉忌口 + 辣油勺数示意
+    // 正面「要：酸笋、花生」 + 红叉「不要：腐竹」对照示意
     const lx = cx - pillW * 0.24;
     const rx = cx + pillW * 0.24;
-    box(c, lx - 110, cy - 34, 220, 68, 16, '#fff4f2', '#d62828', 3);
-    line(c, '#d62828', 6, [lx - 86, cy - 14], [lx - 60, cy + 14]);
-    line(c, '#d62828', 6, [lx - 60, cy - 14], [lx - 86, cy + 14]);
-    drawText(c, font, '红叉忌口别加', lx + 14, cy + 1, 23, '#b91c1c', 'center', 140);
+    box(c, lx - 114, cy - 34, 228, 68, 16, '#eaf7ef', '#1c8468', 3);
+    drawText(c, font, '要：酸笋、花生', lx, cy + 1, 23, '#105c40', 'center', 208);
 
-    box(c, rx - 110, cy - 34, 220, 68, 16, '#fff7e6', '#d94816', 3);
-    oval(c, rx - 72, cy, 12, 13, '#e62d17', '#862717', 2);
-    drawText(c, font, '按单加辣油', rx + 14, cy + 1, 23, '#9a2810', 'center', 140);
+    box(c, rx - 114, cy - 34, 228, 68, 16, '#fff4f2', '#d62828', 3);
+    line(c, '#d62828', 5.5, [rx - 90, cy - 12], [rx - 66, cy + 12]);
+    line(c, '#d62828', 5.5, [rx - 66, cy - 12], [rx - 90, cy + 12]);
+    drawText(c, font, '不要：腐竹', rx + 12, cy + 1, 23, '#b91c1c', 'center', 148);
   } else {
-    // 垃圾桶 + 前两单不计时
+    // 赚钱买锅解锁 + 前两单不计时
     const lx = cx - pillW * 0.24;
     const rx = cx + pillW * 0.24;
-    box(c, lx - 112, cy - 34, 224, 68, 16, '#f2f5f7', '#586b7a', 3);
-    drawText(c, font, '错餐丢垃圾桶', lx, cy + 1, 23, '#303e4a', 'center', 200);
-    box(c, rx - 112, cy - 34, 224, 68, 16, '#e8f7f0', '#1c8468', 3);
-    drawText(c, font, '前两单不计时', rx, cy + 1, 23, '#13614c', 'center', 200);
+    box(c, lx - 114, cy - 34, 228, 68, 16, '#fff7e0', '#d97706', 3);
+    drawText(c, font, '赚币买锅/解锁菜', lx, cy + 1, 22, '#8a4308', 'center', 208);
+    box(c, rx - 114, cy - 34, 228, 68, 16, '#e8f7f0', '#1c8468', 3);
+    drawText(c, font, '前两单不计时', rx, cy + 1, 23, '#13614c', 'center', 208);
   }
 }
 
@@ -847,7 +847,10 @@ export function drawEntranceOverlay(c, font, b, state, animTime = 0) {
         oval(c, cxIcon, cyIcon, 18, 18, '#ffd6d2', '#d62828', 2.4);
         line(c, '#d62828', 5.2, [cxIcon - 9, cyIcon - 9], [cxIcon + 9, cyIcon + 9]);
         line(c, '#d62828', 5.2, [cxIcon + 9, cyIcon - 9], [cxIcon - 9, cyIcon + 9]);
-        drawText(c, font, '忌口：' + step.text, rx + 66, cyIcon + 1, 30, '#b91c1c', 'left', rw - 82);
+        drawText(c, font, step.text, rx + 66, cyIcon + 1, 30, '#b91c1c', 'left', rw - 82);
+      } else if (step.kind === 'required') {
+        box(c, rx, cursorY, rw, chipH, 16, '#eaf7ef', '#1c8468', 3.4);
+        drawText(c, font, step.text, rx + 24, cursorY + chipH / 2 + 1, 30, '#105c40', 'left', rw - 44);
       } else if (step.kind === 'extra') {
         box(c, rx, cursorY, rw, chipH, 16, '#fff6dc', '#d97706', 3.2);
         drawText(c, font, '＋ 加菜：' + step.text, rx + 24, cursorY + chipH / 2 + 1, 30, '#92400e', 'left', rw - 44);

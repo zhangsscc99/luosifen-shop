@@ -13,10 +13,10 @@ import { character } from '../patrons.js';
 import { food, porcelain } from '../food.js';
 
 const STEPS = [
-  { stage: 'empty', label: '① 点此加螺蛳汤水', hint: '开局试煮一碗中辣螺蛳粉（不要葱）', soupStep: '空锅' },
+  { stage: 'empty', label: '① 点此加螺蛳汤水', hint: '开局 1 锅 3 样基础配菜，先加汤水', soupStep: '空锅' },
   { stage: 'broth', label: '② 点此加柳州米粉', hint: '热汤滚起，放入劲道干米粉', soupStep: '已加汤' },
-  { stage: 'seasoning', label: '③ 点此加酸笋腐竹', hint: '避开忌口葱花，放入灵魂配料', soupStep: '加标配' },
-  { stage: 'seasoning', label: '④ 点此加 2 勺辣椒油', hint: '中辣 2 勺红油，香味扑鼻！', soupStep: '加辣油' },
+  { stage: 'seasoning', label: '③ 点此加酸笋腐竹花生', hint: '三样都要：酸笋、腐竹、花生', soupStep: '加配菜' },
+  { stage: 'seasoning', label: '④ 点此开火猛煮', hint: '大火熬煮，香味四溢！', soupStep: '开火煮' },
   { stage: 'boiling', label: '⑤ 沸腾！点此端给顾客 (+¥32)', hint: '黄金沸腾窗口！马上倒入碗中交付', soupStep: '沸腾中' },
 ];
 
@@ -127,7 +127,7 @@ export function createScene() {
       const x = oc.x + oc.w * .68;
       const w = oc.w * .61;
       box(ctx, x - w / 2, oc.y - 9, w, oc.h + 14, 15, '#fff1cc', '#7d3d2c', 4);
-      drawText(ctx, font, '中辣 2勺 · 不要葱', x, oc.y + 23, 28, '#a72c19', 'center', w - 12);
+      drawText(ctx, font, '三样都要：酸笋、腐竹、花生', x, oc.y + 23, 25, '#136e4b', 'center', w - 12);
       drawText(ctx, font, '金币 ¥' + kitchen.coins + ' · 已出餐 ' + (kitchen.servedCount + bowlsServed) + ' 碗', x, oc.y + 69, 23, '#723e23', 'center', w - 12);
       drawText(ctx, font, cur.hint, x, oc.y + oc.h - 27, 22, '#6b4937', 'center', w - 14);
 
@@ -136,10 +136,10 @@ export function createScene() {
       for (const [i, id] of ['water', 'noodles'].entries()) {
         vessel(ctx, font, { id, x: b.cx + (i ? 143 : -263), y: b.potHit.y + 48, w: 120, h: 135 }, pot, false);
       }
-      const d = Math.min(117, oc.w / 4);
-      for (const [i, id] of ['suansun', 'muer', 'fuzhu', 'chili'].entries()) {
-        porcelain(ctx, b.cx + (i - 1.5) * d, ab.y - 61, d * .94);
-        food(ctx, id, b.cx + (i - 1.5) * d, ab.y - 67, d * .78);
+      const d = Math.min(117, oc.w / 3.4);
+      for (const [i, id] of ['suansun', 'fuzhu', 'huasheng'].entries()) {
+        porcelain(ctx, b.cx + (i - 1) * d, ab.y - 61, d * .94);
+        food(ctx, id, b.cx + (i - 1) * d, ab.y - 67, d * .78);
       }
       if (burstTimer > 0 && burstText) {
         ctx.save();

@@ -1,9 +1,9 @@
 // 《螺蛳粉小店》核心玩法引擎（纯规则、无 DOM/Canvas 依赖，支持注入 rng 做确定性单测）。
 
-export const INITIAL_POTS = 2;
+export const INITIAL_POTS = 1;
 export const MAX_POTS = 6;
 export const MAX_QUEUE = 3;
-export const POT_PRICES = [0, 0, 60, 110, 180, 260];
+export const POT_PRICES = [0, 45, 75, 115, 165, 220];
 export const BASE_PRICE = 28;
 export const EXTRA_BONUS = 6;
 export const SPEED_BONUS = 4;
@@ -17,7 +17,7 @@ export const TUTORIAL_END_NOTICE = '教学关结束：我看不到提示了！�
 export const TUTORIAL_TIMER_INTRO_KEY = 'tutorial_timer_intro';
 export const TUTORIAL_TIMER_INTRO_TEXT = '从现在开始有倒计时了！要在限定时间内把这碗做完';
 export const TUTORIAL_STARTER_INGREDIENT = 'suansun';
-export const TUTORIAL_UNLOCK_SEQUENCE = ['muer', 'chili', 'cong', 'ludan', 'fuzhu'];
+export const TUTORIAL_UNLOCK_SEQUENCE = ['muer', 'cong', 'chili', 'qingcai', 'ludan'];
 
 // BRIEF-v5 先演再玩状态机：intro → customer_walk_in → order_reveal → cookable
 export const STAGES = ['intro', 'customer_walk_in', 'order_reveal', 'cookable'];
@@ -33,28 +33,28 @@ export const INTRO_STEPS = [
   {
     id: 'identity',
     badge: '欢迎开张 · 柳州螺蛳粉小店',
-    lines: ['你是这家螺蛳粉店的主厨！', '街角小店今天正式开业'],
+    lines: ['你是这家螺蛳粉店的主厨！', '1 口砂锅 + 3 样基础配菜开张'],
     visual: 'storefront',
     cta: '下一步',
   },
   {
     id: 'flow',
     badge: '玩法要点 1 / 3',
-    lines: ['加汤水 → 加米粉 → 按序加料', '开火猛煮，沸腾前出餐！'],
+    lines: ['加汤水 → 加米粉 → 按单加料', '开火猛煮，沸腾前出餐！'],
     visual: 'flow',
     cta: '下一步',
   },
   {
     id: 'order_rules',
     badge: '玩法要点 2 / 3',
-    lines: ['每位客人都会先走来报单', '看清忌口红叉和辣度勺数！'],
+    lines: ['订单正面写清「要哪些」和「不要」', '三样都要或少一样，一眼看明！'],
     visual: 'rules',
     cta: '下一步',
   },
   {
     id: 'trash_and_pace',
     badge: '玩法要点 3 / 3',
-    lines: ['加错料或煮糊只能丢垃圾桶', '前两单不计时，放心慢慢练！'],
+    lines: ['赚了金币买新锅、解锁新配菜', '前两单不计时，放心慢慢练！'],
     visual: 'trash',
     cta: '开始营业',
   },
@@ -95,82 +95,150 @@ export function getCustomerEntranceTiming(level, seqInLevel = 1) {
   return seqInLevel <= 1 ? PRESENTATION_CONFIG.laterLevelFirst : PRESENTATION_CONFIG.laterLevelNext;
 }
 
-export function buildOrderCalloutText(order) {
+export function normalizeOrder(order) {
+  if (!order) return order;
+  const baseRequired = Array.isArray(order.baseRequired) ? [...order.baseRequired] : [];
+  const extras = Array.isArray(order.extras) ? [...order.extras] : [];
+  const garnishRequired = Array.isArray(order.garnishRequired) ? [...order.garnishRequired] : [];
+  const avoid = Array.isArray(order.avoid) ? [...order.avoid] : [];
+  const required = Array.isArray(order.required) && order.required.length > 0
+    ? [...order.required]
+    : Array.from(new Set([...baseRequired, ...extras, ...garnishRequired]));
+  return {
+    ...order,
+    baseRequired,
+    extras,
+    garnishRequired,
+    avoid,
+    required,
+    spice: order.spice ?? 0,
+  };
+}
+
+// 依据订单的 required + avoid 正面生成「要哪些 / 不要哪些」文案（全关卡全配料通用）
+export function formatOrderSpec(rawOrder) {
+  const order = normalizeOrder(rawOrder);
+  if (!order) {
+    return {
+      required: [],
+      requiredNames: [],
+      avoid: [],
+      avoidNames: [],
+      isAll: true,
+      isThreeAll: false,
+      headline: '招牌螺蛳粉',
+      requiredText: '要：酸笋、腐竹、花生',
+      avoidText: '',
+      fullText: '三样都要（酸笋、腐竹、花生）',
+      spiceText: '',
+    };
+  }
+  const required = order.required || [];
+  const requiredNames = required.map((id) => INGREDIENT_MAP[id]?.name || id);
+  const avoid = order.avoid || [];
+  const avoidNames = avoid.map((id) => INGREDIENT_MAP[id]?.name || id);
+  const isAll = avoid.length === 0;
+  const isThreeAll = isAll && required.length === 3 && (order.extras || []).length === 0;
+  const headline = isThreeAll
+    ? '三样都要'
+    : isAll
+      ? '全部都要'
+      : ('要：' + requiredNames.join('、'));
+  const requiredText = '要：' + requiredNames.join('、');
+  const avoidText = avoidNames.length > 0 ? ('不要：' + avoidNames.join('、')) : '';
+  const fullText = isThreeAll
+    ? ('三样都要（' + requiredNames.join('、') + '）')
+    : isAll
+      ? ('全部都要（' + requiredNames.join('、') + '）')
+      : (requiredText + ' / ' + avoidText);
+  const spiceText = order.spice > 0 ? (SPICE_SHORT[order.spice] || (order.spice + '勺辣')) : '';
+  return {
+    required,
+    requiredNames,
+    avoid,
+    avoidNames,
+    isAll,
+    isThreeAll,
+    headline,
+    requiredText,
+    avoidText,
+    fullText,
+    spiceText,
+  };
+}
+
+export function buildOrderCalloutText(rawOrder) {
+  const order = normalizeOrder(rawOrder);
   if (!order) return '老板，来碗招牌螺蛳粉！';
+  const spec = formatOrderSpec(order);
   const spiceWords = { 0: '不加辣', 1: '微辣', 2: '中辣', 3: '重辣' };
   const parts = [];
   if (order.spice > 0) {
     parts.push('老板，来碗' + (spiceWords[order.spice] || (order.spice + '勺辣')) + '螺蛳粉');
   } else {
-    parts.push('老板，来碗招牌原味螺蛳粉');
+    parts.push('老板，来碗螺蛳粉');
   }
-  if (order.extras && order.extras.length > 0) {
-    const extraNames = order.extras.map((id) => INGREDIENT_MAP[id]?.name || id).join('、');
-    parts.push('加' + extraNames);
-  }
-  if (order.avoid && order.avoid.length > 0) {
-    const avoidNames = order.avoid.map((id) => INGREDIENT_MAP[id]?.name || id).join('、');
-    parts.push('不要' + avoidNames);
-  } else if (order.spice === 0) {
-    parts.push('不加辣');
+  if (spec.isThreeAll) {
+    parts.push('三样都要（' + spec.requiredNames.join('、') + '）');
+  } else if (spec.isAll) {
+    parts.push('全部都要（' + spec.requiredNames.join('、') + '）');
+  } else {
+    parts.push('要' + spec.requiredNames.join('、'));
+    parts.push('不要' + spec.avoidNames.join('、'));
   }
   return parts.join('，') + '！';
 }
 
-// 订单分步 reveal 列表：先主诉求 → 辣度/忌口（红叉）→ 加菜 → 最后报单口语气泡（保证任意订单 ≥ 2 步）
-export function buildOrderRevealSteps(order) {
+// 订单分步 reveal 列表：正面先出「要哪些（三样都要 / 要：X、Y）」→ 忌口（红叉）→ 辣度（若已解锁）→ 最后报单口语气泡（任意订单 ≥ 2 步）
+export function buildOrderRevealSteps(rawOrder) {
+  const order = normalizeOrder(rawOrder);
   if (!order) {
     return [
-      { kind: 'main', text: '招牌原味', redCross: false },
-      { kind: 'callout', text: '老板，来碗招牌螺蛳粉！', redCross: false },
+      { kind: 'main', text: '三样都要', redCross: false },
+      { kind: 'callout', text: '老板，来碗螺蛳粉！', redCross: false },
     ];
   }
+  const spec = formatOrderSpec(order);
   const steps = [];
-  const hasAvoid = Array.isArray(order.avoid) && order.avoid.length > 0;
-  const hasExtras = Array.isArray(order.extras) && order.extras.length > 0;
-  const spiceText = order.spice > 0 ? (SPICE_SHORT[order.spice] || (order.spice + '勺辣')) : '不加辣';
 
-  // 第 1 步：主诉求
-  if (hasAvoid || hasExtras) {
+  // 第 1 步：正面列出「要加什么」
+  if (spec.isAll) {
     steps.push({
       kind: 'main',
-      text: (hasExtras ? '加料螺蛳粉' : '招牌原味') + ' · ' + spiceText,
-      spice: order.spice,
+      text: spec.isThreeAll ? '三样都要' : '全部都要',
+      requiredIds: [...spec.required],
+      redCross: false,
+    });
+    steps.push({
+      kind: 'required',
+      text: spec.requiredText,
+      requiredIds: [...spec.required],
       redCross: false,
     });
   } else {
     steps.push({
-      kind: 'main',
-      text: '招牌原味',
+      kind: 'required',
+      text: spec.requiredText,
+      requiredIds: [...spec.required],
       redCross: false,
     });
-    // 无忌口无加菜的基础单，拆分辣度作为第 2 步，保证主需求 + 细项 + 报单严格分步
+    for (const avoidId of spec.avoid) {
+      const name = INGREDIENT_MAP[avoidId]?.name || avoidId;
+      steps.push({
+        kind: 'avoid',
+        itemId: avoidId,
+        text: '不要：' + name,
+        redCross: true,
+      });
+    }
+  }
+
+  // 若本单带辣度（后续关卡解锁辣椒油后）
+  if (order.spice > 0) {
     steps.push({
       kind: 'spice',
-      text: spiceText,
+      text: spec.spiceText,
       spice: order.spice,
-      redCross: false,
-    });
-  }
-
-  // 忌口项（逐条带红叉）
-  for (const avoidId of (order.avoid || [])) {
-    const name = INGREDIENT_MAP[avoidId]?.name || avoidId;
-    steps.push({
-      kind: 'avoid',
-      itemId: avoidId,
-      text: '不要' + name,
-      redCross: true,
-    });
-  }
-
-  // 加菜项（逐条展示）
-  for (const extraId of (order.extras || [])) {
-    const name = INGREDIENT_MAP[extraId]?.name || extraId;
-    steps.push({
-      kind: 'extra',
-      itemId: extraId,
-      text: '加' + name,
       redCross: false,
     });
   }
@@ -185,73 +253,74 @@ export function buildOrderRevealSteps(order) {
   return steps;
 }
 
-// 第 1 关串行教学 5 单渐进序列：每单只新增一种复杂度，每完成一单解锁一味新配料
+// 第 1 关串行教学 5 单渐进序列：只用固定 3 样基础配菜（酸笋/腐竹/花生）、不加辣、无其它料，
+// 依次演练「三样都要」→「少一样（不要腐竹）」→「第3单引入倒计时+不要酸笋」→「不要花生」→「三样都要冲刺」
 export const TUTORIAL_ORDER_SEQUENCE = [
   {
     orderNumber: 1,
-    lessonKey: 'basic_bowl',
-    lessonIntro: '第1单：先做最基础的一碗粉（加汤→加粉→酸笋→开火→出餐），不计时慢慢来',
-    baseRequired: ['suansun'],
+    lessonKey: 'all_three_basic',
+    lessonIntro: '第1单：三样都要（酸笋、腐竹、花生），加汤→加粉→三样全加→开火→出餐，不计时慢慢来',
+    required: ['suansun', 'fuzhu', 'huasheng'],
+    baseRequired: ['suansun', 'fuzhu', 'huasheng'],
     garnishRequired: [],
     extras: [],
     avoid: [],
     spice: 0,
     reward: BASE_PRICE,
     timerEnabled: false,
-    unlocksOnComplete: 'muer',
   },
   {
     orderNumber: 2,
-    lessonKey: 'add_ingredient',
-    lessonIntro: '第2单：新解锁「木耳」！这碗要加 酸笋 + 木耳 两味配料，仍不计时',
-    baseRequired: ['suansun', 'muer'],
+    lessonKey: 'avoid_fuzhu',
+    lessonIntro: '第2单：要：酸笋、花生 / 不要：腐竹（腐竹已红叉禁加），仍不计时',
+    required: ['suansun', 'huasheng'],
+    baseRequired: ['suansun', 'huasheng'],
+    garnishRequired: [],
+    extras: [],
+    avoid: ['fuzhu'],
+    spice: 0,
+    reward: BASE_PRICE,
+    timerEnabled: false,
+  },
+  {
+    orderNumber: 3,
+    lessonKey: 'avoid_suansun_timer',
+    lessonIntro: '第3单：要：腐竹、花生 / 不要：酸笋，且从现在开始有倒计时了！',
+    required: ['fuzhu', 'huasheng'],
+    baseRequired: ['fuzhu', 'huasheng'],
+    garnishRequired: [],
+    extras: [],
+    avoid: ['suansun'],
+    spice: 0,
+    reward: BASE_PRICE,
+    timerEnabled: true,
+    timerIntroKey: TUTORIAL_TIMER_INTRO_KEY,
+  },
+  {
+    orderNumber: 4,
+    lessonKey: 'avoid_huasheng',
+    lessonIntro: '第4单：要：酸笋、腐竹 / 不要：花生（注意倒计时）',
+    required: ['suansun', 'fuzhu'],
+    baseRequired: ['suansun', 'fuzhu'],
+    garnishRequired: [],
+    extras: [],
+    avoid: ['huasheng'],
+    spice: 0,
+    reward: BASE_PRICE,
+    timerEnabled: true,
+  },
+  {
+    orderNumber: 5,
+    lessonKey: 'all_three_timed',
+    lessonIntro: '第5单：三样都要（酸笋、腐竹、花生）收官！打完即可买第2口锅或解锁新配菜',
+    required: ['suansun', 'fuzhu', 'huasheng'],
+    baseRequired: ['suansun', 'fuzhu', 'huasheng'],
     garnishRequired: [],
     extras: [],
     avoid: [],
     spice: 0,
     reward: BASE_PRICE,
-    timerEnabled: false,
-    unlocksOnComplete: 'chili',
-  },
-  {
-    orderNumber: 3,
-    lessonKey: 'add_spice_and_timer',
-    lessonIntro: '第3单：新解锁「辣椒油」(1勺辣)，且从现在开始有倒计时了！',
-    baseRequired: ['suansun', 'muer'],
-    garnishRequired: [],
-    extras: [],
-    avoid: [],
-    spice: 1,
-    reward: BASE_PRICE,
     timerEnabled: true,
-    timerIntroKey: TUTORIAL_TIMER_INTRO_KEY,
-    unlocksOnComplete: 'cong',
-  },
-  {
-    orderNumber: 4,
-    lessonKey: 'add_avoid',
-    lessonIntro: '第4单：新解锁「葱花」，注意顾客不要「酸笋」（红叉已禁加）',
-    baseRequired: ['muer'],
-    garnishRequired: ['cong'],
-    extras: [],
-    avoid: ['suansun'],
-    spice: 1,
-    reward: BASE_PRICE,
-    timerEnabled: true,
-    unlocksOnComplete: 'ludan',
-  },
-  {
-    orderNumber: 5,
-    lessonKey: 'add_extra',
-    lessonIntro: '第5单：新解锁加菜「卤蛋」！加完底料后加卤蛋，再加佐料辣油',
-    baseRequired: ['muer'],
-    garnishRequired: ['cong'],
-    extras: ['ludan'],
-    avoid: ['suansun'],
-    spice: 1,
-    reward: BASE_PRICE + EXTRA_BONUS,
-    timerEnabled: true,
-    unlocksOnComplete: 'fuzhu',
   },
 ];
 
@@ -268,26 +337,28 @@ export const SPICE_SHORT = {
 };
 
 // 依据柳州螺蛳粉行业标准整理的配料目录（分组：base 必配 / extra 加菜 / finish 佐料与辣油）
-// 开局第 1 关仅解锁 5 样最常见核心配料（酸笋/木耳/腐竹/葱花/辣椒油），其余 8 样随关卡逐步上新（每关 2 样）、用金币永久解锁
+// BRIEF-v6：开局第 1 关只固定 3 样基础配菜（酸笋 / 腐竹 / 花生，全部免费已解锁、均可忌口），不加辣度、无锁定碟；
+// 其余 10 样（含木耳、葱花、辣椒油及各加菜）从第 2 关起随关卡逐步上新，用赚到的金币永久解锁
 export const UNLOCK_FLAVOR_BONUS = 3;
 
 export const INGREDIENTS = [
-  // 必配底料
+  // 开局固定 3 样基础配菜（第 1 关专属，全部免费已解锁且均可忌口）
   { id: 'suansun', name: '酸笋', group: 'base', unit: '1勺', avoidable: true, unlockPrice: 0, unlockLevel: 1, color: '#e5c158', accent: '#9e7419' },
-  { id: 'muer', name: '木耳', group: 'base', unit: '1勺', avoidable: true, unlockPrice: 0, unlockLevel: 1, color: '#3b3330', accent: '#6d5f59' },
-  { id: 'fuzhu', name: '腐竹', group: 'base', unit: '1把', avoidable: false, unlockPrice: 0, unlockLevel: 1, color: '#f3c669', accent: '#b87a1e' },
-  { id: 'huasheng', name: '花生', group: 'base', unit: '1勺', avoidable: true, unlockPrice: 20, unlockLevel: 1, flavorBonus: UNLOCK_FLAVOR_BONUS, color: '#d48d53', accent: '#8c4b1e' },
-  { id: 'suandoujiao', name: '酸豆角', group: 'base', unit: '1勺', avoidable: false, unlockPrice: 35, unlockLevel: 3, flavorBonus: UNLOCK_FLAVOR_BONUS, color: '#7ea147', accent: '#486320' },
+  { id: 'fuzhu', name: '腐竹', group: 'base', unit: '1把', avoidable: true, unlockPrice: 0, unlockLevel: 1, color: '#f3c669', accent: '#b87a1e' },
+  { id: 'huasheng', name: '花生', group: 'base', unit: '1勺', avoidable: true, unlockPrice: 0, unlockLevel: 1, color: '#d48d53', accent: '#8c4b1e' },
+  // 进阶必配底料（赚了钱再解锁）
+  { id: 'muer', name: '木耳', group: 'base', unit: '1勺', avoidable: true, unlockPrice: 20, unlockLevel: 2, flavorBonus: UNLOCK_FLAVOR_BONUS, color: '#3b3330', accent: '#6d5f59' },
+  { id: 'suandoujiao', name: '酸豆角', group: 'base', unit: '1勺', avoidable: false, unlockPrice: 35, unlockLevel: 4, flavorBonus: UNLOCK_FLAVOR_BONUS, color: '#7ea147', accent: '#486320' },
   // 点单加菜
-  { id: 'qingcai', name: '青菜', group: 'extra', unit: '1把', avoidable: false, unlockPrice: 25, unlockLevel: 1, extraBonus: 6, color: '#4ea854', accent: '#236629' },
-  { id: 'ludan', name: '卤蛋', group: 'extra', unit: '1颗', avoidable: false, unlockPrice: 28, unlockLevel: 2, extraBonus: 6, color: '#b86d37', accent: '#6b3714' },
-  { id: 'luosirou', name: '螺蛳肉', group: 'extra', unit: '1勺', avoidable: false, unlockPrice: 40, unlockLevel: 3, extraBonus: 8, color: '#7b5842', accent: '#462e20' },
-  { id: 'yazhang', name: '鸭掌', group: 'extra', unit: '1只', avoidable: false, unlockPrice: 48, unlockLevel: 4, extraBonus: 10, color: '#d98a4e', accent: '#8e4a18' },
-  { id: 'zhujiao', name: '猪脚', group: 'extra', unit: '1只', avoidable: false, unlockPrice: 55, unlockLevel: 4, extraBonus: 12, color: '#c86a3a', accent: '#7c3312' },
-  // 佐料与辣油
-  { id: 'cong', name: '葱花', group: 'finish', unit: '1撮', avoidable: true, unlockPrice: 0, unlockLevel: 1, color: '#53b85b', accent: '#1e6e26' },
-  { id: 'xiangcai', name: '香菜', group: 'finish', unit: '1撮', avoidable: true, unlockPrice: 30, unlockLevel: 2, flavorBonus: UNLOCK_FLAVOR_BONUS, color: '#2fa872', accent: '#125c3b' },
-  { id: 'chili', name: '辣椒油', group: 'finish', unit: '1勺', avoidable: false, isChili: true, unlockPrice: 0, unlockLevel: 1, color: '#e03526', accent: '#8f1208' },
+  { id: 'qingcai', name: '青菜', group: 'extra', unit: '1把', avoidable: false, unlockPrice: 25, unlockLevel: 3, extraBonus: 6, color: '#4ea854', accent: '#236629' },
+  { id: 'ludan', name: '卤蛋', group: 'extra', unit: '1颗', avoidable: false, unlockPrice: 28, unlockLevel: 3, extraBonus: 6, color: '#b86d37', accent: '#6b3714' },
+  { id: 'luosirou', name: '螺蛳肉', group: 'extra', unit: '1勺', avoidable: false, unlockPrice: 40, unlockLevel: 4, extraBonus: 8, color: '#7b5842', accent: '#462e20' },
+  { id: 'yazhang', name: '鸭掌', group: 'extra', unit: '1只', avoidable: false, unlockPrice: 48, unlockLevel: 5, extraBonus: 10, color: '#d98a4e', accent: '#8e4a18' },
+  { id: 'zhujiao', name: '猪脚', group: 'extra', unit: '1只', avoidable: false, unlockPrice: 55, unlockLevel: 5, extraBonus: 12, color: '#c86a3a', accent: '#7c3312' },
+  // 佐料与辣油（第 2 关起解锁）
+  { id: 'cong', name: '葱花', group: 'finish', unit: '1撮', avoidable: true, unlockPrice: 22, unlockLevel: 2, flavorBonus: 2, color: '#53b85b', accent: '#1e6e26' },
+  { id: 'xiangcai', name: '香菜', group: 'finish', unit: '1撮', avoidable: true, unlockPrice: 30, unlockLevel: 3, flavorBonus: UNLOCK_FLAVOR_BONUS, color: '#2fa872', accent: '#125c3b' },
+  { id: 'chili', name: '辣椒油', group: 'finish', unit: '1勺', avoidable: false, isChili: true, unlockPrice: 25, unlockLevel: 2, color: '#e03526', accent: '#8f1208' },
 ];
 
 export const INGREDIENT_MAP = Object.fromEntries(INGREDIENTS.map((item) => [item.id, item]));
@@ -314,11 +385,11 @@ export const DEFAULT_LEVELS = [
     patience: 75,
     cookDuration: 4.5,
     boilWindow: 10.0,
-    minSpice: 1,
-    maxSpice: 2,
-    maxExtras: 1,
-    basePool: ['suansun', 'muer', 'fuzhu', 'huasheng', 'suandoujiao'],
-    avoidPool: ['cong', 'suansun', 'huasheng', 'muer', 'xiangcai'],
+    minSpice: 0,
+    maxSpice: 0,
+    maxExtras: 0,
+    basePool: ['suansun', 'fuzhu', 'huasheng'],
+    avoidPool: ['suansun', 'fuzhu', 'huasheng'],
     maxAvoid: 1,
     maxLoss: 48,
     targetServed: 2,
@@ -338,8 +409,8 @@ export const DEFAULT_LEVELS = [
     minSpice: 1,
     maxSpice: 2,
     maxExtras: 1,
-    basePool: ['suansun', 'muer', 'fuzhu', 'huasheng', 'suandoujiao'],
-    avoidPool: ['cong', 'xiangcai', 'suansun', 'huasheng', 'muer'],
+    basePool: ['suansun', 'fuzhu', 'huasheng', 'muer', 'suandoujiao'],
+    avoidPool: ['suansun', 'fuzhu', 'huasheng', 'muer', 'cong', 'xiangcai'],
     maxAvoid: 1,
     maxLoss: 48,
     targetServed: 3,
@@ -359,8 +430,8 @@ export const DEFAULT_LEVELS = [
     minSpice: 1,
     maxSpice: 3,
     maxExtras: 2,
-    basePool: ['suansun', 'muer', 'fuzhu', 'huasheng', 'suandoujiao'],
-    avoidPool: ['cong', 'xiangcai', 'suansun', 'huasheng', 'muer'],
+    basePool: ['suansun', 'fuzhu', 'huasheng', 'muer', 'suandoujiao'],
+    avoidPool: ['suansun', 'fuzhu', 'huasheng', 'muer', 'cong', 'xiangcai'],
     maxAvoid: 2,
     maxLoss: 36,
     targetServed: 4,
@@ -380,8 +451,8 @@ export const DEFAULT_LEVELS = [
     minSpice: 1,
     maxSpice: 3,
     maxExtras: 2,
-    basePool: ['suansun', 'muer', 'fuzhu', 'huasheng', 'suandoujiao'],
-    avoidPool: ['cong', 'xiangcai', 'suansun', 'huasheng', 'muer'],
+    basePool: ['suansun', 'fuzhu', 'huasheng', 'muer', 'suandoujiao'],
+    avoidPool: ['suansun', 'fuzhu', 'huasheng', 'muer', 'cong', 'xiangcai'],
     maxAvoid: 2,
     maxLoss: 36,
     targetServed: 5,
@@ -401,8 +472,8 @@ export const DEFAULT_LEVELS = [
     minSpice: 1,
     maxSpice: 3,
     maxExtras: 2,
-    basePool: ['suansun', 'muer', 'fuzhu', 'huasheng', 'suandoujiao'],
-    avoidPool: ['cong', 'xiangcai', 'suansun', 'huasheng', 'muer'],
+    basePool: ['suansun', 'fuzhu', 'huasheng', 'muer', 'suandoujiao'],
+    avoidPool: ['suansun', 'fuzhu', 'huasheng', 'muer', 'cong', 'xiangcai'],
     maxAvoid: 2,
     maxLoss: 36,
     targetServed: 5,
@@ -418,7 +489,9 @@ export function estimateSingleOrderSeconds(cfg, unlockedIds = INITIAL_UNLOCKED_I
   const extraAvailable = EXTRA_INGREDIENTS.filter((i) => unlockedSet.has(i.id)).length;
   const avgAvoid = cfg.maxAvoid > 0 ? Math.min(cfg.maxAvoid, 1) : 0;
   const avgExtras = extraAvailable > 0 ? Math.min(cfg.maxExtras || 0, extraAvailable) : 0;
-  const avgSpice = ((cfg.minSpice ?? 1) + (cfg.maxSpice ?? 2)) / 2;
+  const avgSpice = unlockedSet.has('chili') && (cfg.maxSpice ?? 0) > 0
+    ? (((cfg.minSpice ?? 1) + (cfg.maxSpice ?? 2)) / 2)
+    : 0;
   const tapsPerOrder =
     1 + // water
     1 + // noodles
@@ -583,7 +656,7 @@ export function createKitchen(options = {}) {
     unlockedIngredients: [...initialUnlocked],
     shiftStartUnlockedIngredients: [...initialUnlocked],
     shiftSpentOnIngredients: 0,
-    tutorialActiveIngredients: [TUTORIAL_STARTER_INGREDIENT, ...extraInitUnlocked.filter((id) => id !== TUTORIAL_STARTER_INGREDIENT)],
+    tutorialActiveIngredients: [...initialUnlocked],
     tutorialUnlockedHistory: [],
     lastTutorialUnlock: null,
     tutorialOrderNumber: 1,
@@ -659,42 +732,46 @@ export function createKitchen(options = {}) {
     return INGREDIENTS.filter((i) => state.unlockedIngredients.includes(i.id)).map((i) => i.id);
   }
 
+  function getUnlockedPots() {
+    return state.pots.filter((p) => p.unlocked);
+  }
+
+  function getNextShopIngredient() {
+    const locked = LOCKED_INGREDIENTS
+      .filter((i) => !state.unlockedIngredients.includes(i.id))
+      .sort((a, b) => (a.unlockLevel - b.unlockLevel) || (a.unlockPrice - b.unlockPrice));
+    const item = locked[0] || null;
+    return item ? { id: item.id, name: item.name, unlockPrice: item.unlockPrice, unlockLevel: item.unlockLevel } : null;
+  }
+
   function getVisibleIngredients(level = state.level) {
-    if (level === 1 && state.level === 1 && state.isTutorial) {
-      const tutorialSet = new Set(state.tutorialActiveIngredients);
-      return INGREDIENTS.filter((i) => {
-        if (tutorialSet.has(i.id)) return true;
-        // 第 1 关金币上新锁定碟（花生/青菜）保持可见（锁定或金币解锁后可用）
-        if ((i.unlockPrice || 0) > 0 && (i.unlockLevel || 1) <= 1) return true;
-        return false;
-      }).map((i) => i.id);
-    }
+    // 第 1 关只展示固定 3 样基础配菜（无锁定碟）；第 2 关起展示已解锁配菜 + unlockLevel <= level 的待解锁配菜
     return INGREDIENTS.filter(
       (i) => state.unlockedIngredients.includes(i.id) || (i.unlockLevel || 1) <= level
     ).map((i) => i.id);
   }
 
   function getTutorialUnlockedIngredients() {
-    return [...state.tutorialActiveIngredients];
+    return [...state.unlockedIngredients];
   }
 
   function createTutorialOrder(orderIndex) {
     const idx = Math.max(0, Math.min(TUTORIAL_ORDER_SEQUENCE.length - 1, orderIndex));
     const tpl = TUTORIAL_ORDER_SEQUENCE[idx];
-    return {
+    return normalizeOrder({
       orderNumber: tpl.orderNumber,
       lessonKey: tpl.lessonKey,
       lessonIntro: tpl.lessonIntro,
       timerEnabled: tpl.timerEnabled,
       timerIntroKey: tpl.timerIntroKey || null,
-      unlocksOnComplete: tpl.unlocksOnComplete,
       spice: tpl.spice,
       avoid: [...tpl.avoid],
+      required: [...tpl.required],
       baseRequired: [...tpl.baseRequired],
       extras: [...tpl.extras],
       garnishRequired: [...tpl.garnishRequired],
       reward: tpl.reward,
-    };
+    });
   }
 
   function unlockNextTutorialIngredient(order = null) {
@@ -731,18 +808,32 @@ export function createKitchen(options = {}) {
 
   function createOrder(cfg) {
     const unlockedSet = new Set(state.unlockedIngredients);
-    const minSpice = Math.max(1, cfg.minSpice ?? 1);
-    const maxSpice = Math.min(3, Math.max(minSpice, cfg.maxSpice ?? 3));
-    const spiceRange = maxSpice - minSpice + 1;
-    const spice = minSpice + (Math.floor(rng() * spiceRange) % spiceRange);
+    const hasChili = unlockedSet.has('chili') && (cfg.maxSpice ?? 0) > 0;
+    let spice = 0;
+    if (hasChili) {
+      const minSpice = Math.max(1, cfg.minSpice ?? 1);
+      const maxSpice = Math.min(3, Math.max(minSpice, cfg.maxSpice ?? 3));
+      const spiceRange = maxSpice - minSpice + 1;
+      spice = minSpice + (Math.floor(rng() * spiceRange) % spiceRange);
+    }
 
+    const eligibleBase = (cfg.basePool || []).filter((id) => unlockedSet.has(id));
+    const eligibleGarnish = ['cong', 'xiangcai'].filter((id) => unlockedSet.has(id));
     const eligibleAvoid = (cfg.avoidPool || []).filter((id) => unlockedSet.has(id));
-    const avoidCount =
-      cfg.maxAvoid >= 2 && eligibleAvoid.length >= 2 && rng() < 0.38
-        ? 2
-        : eligibleAvoid.length >= 1
-          ? 1
-          : 0;
+    const totalNonExtra = eligibleBase.length + eligibleGarnish.length;
+    const maxSafeAvoid = Math.max(0, Math.min(cfg.maxAvoid ?? 0, eligibleAvoid.length, totalNonExtra - 1));
+
+    let avoidCount = 0;
+    if (maxSafeAvoid > 0) {
+      const roll = rng();
+      if (roll < 0.30) {
+        avoidCount = 0; // 约 30% 全加单（正面列清全部要加的配料）
+      } else if (maxSafeAvoid >= 2 && roll >= 0.72) {
+        avoidCount = 2;
+      } else {
+        avoidCount = 1;
+      }
+    }
     const avoid = [];
     const pool = [...eligibleAvoid];
     for (let i = 0; i < avoidCount && pool.length; i++) {
@@ -750,12 +841,12 @@ export function createKitchen(options = {}) {
       avoid.push(pool.splice(idx, 1)[0]);
     }
 
-    const baseRequired = (cfg.basePool || []).filter((id) => unlockedSet.has(id) && !avoid.includes(id));
-    const garnishRequired = ['cong', 'xiangcai'].filter((id) => unlockedSet.has(id) && !avoid.includes(id));
+    const baseRequired = eligibleBase.filter((id) => !avoid.includes(id));
+    const garnishRequired = eligibleGarnish.filter((id) => !avoid.includes(id));
 
     const eligibleExtras = EXTRA_INGREDIENTS.map((i) => i.id).filter((id) => unlockedSet.has(id));
     const extraCount =
-      eligibleExtras.length === 0 || cfg.maxExtras <= 0
+      eligibleExtras.length === 0 || (cfg.maxExtras ?? 0) <= 0
         ? 0
         : cfg.maxExtras >= 2 && eligibleExtras.length >= 2 && rng() < 0.45
           ? 2
@@ -767,20 +858,25 @@ export function createKitchen(options = {}) {
       extras.push(extraPool.splice(idx, 1)[0]);
     }
 
+    const required = Array.from(new Set([...baseRequired, ...extras, ...garnishRequired]));
+
     const extrasReward = extras.reduce((sum, id) => sum + (INGREDIENT_MAP[id]?.extraBonus ?? EXTRA_BONUS), 0);
     const flavorReward =
-      (baseRequired.includes('huasheng') ? (INGREDIENT_MAP.huasheng.flavorBonus || 0) : 0) +
+      (baseRequired.includes('muer') ? (INGREDIENT_MAP.muer.flavorBonus || 0) : 0) +
       (baseRequired.includes('suandoujiao') ? (INGREDIENT_MAP.suandoujiao.flavorBonus || 0) : 0) +
+      (garnishRequired.includes('cong') ? (INGREDIENT_MAP.cong.flavorBonus || 0) : 0) +
       (garnishRequired.includes('xiangcai') ? (INGREDIENT_MAP.xiangcai.flavorBonus || 0) : 0);
-    const reward = BASE_PRICE + extrasReward + flavorReward + (spice - 1) * 2;
-    return {
+    const spiceBonus = spice > 1 ? (spice - 1) * 2 : 0;
+    const reward = BASE_PRICE + extrasReward + flavorReward + spiceBonus;
+    return normalizeOrder({
       spice,
       avoid,
+      required,
       baseRequired,
       extras,
       garnishRequired,
       reward,
-    };
+    });
   }
 
   function spawnCustomer(customOrder = null) {
@@ -790,7 +886,7 @@ export function createKitchen(options = {}) {
     const cfg = currentConfig();
     const id = state.nextCustomerId++;
     const isL1Tutorial = state.level === 1 && state.isTutorial;
-    let order = customOrder;
+    let order = customOrder ? normalizeOrder(customOrder) : null;
     if (!order) {
       order = isL1Tutorial
         ? createTutorialOrder(state.servedCount)
@@ -1005,9 +1101,7 @@ export function createKitchen(options = {}) {
     state.shiftSpentOnPots = 0;
     state.shiftStartUnlockedIngredients = [...state.unlockedIngredients];
     state.shiftSpentOnIngredients = 0;
-    state.tutorialActiveIngredients = state.level === 1 && state.isTutorial
-      ? Array.from(new Set([TUTORIAL_STARTER_INGREDIENT, ...extraInitUnlocked]))
-      : [...state.unlockedIngredients];
+    state.tutorialActiveIngredients = [...state.unlockedIngredients];
     state.tutorialUnlockedHistory = [];
     state.lastTutorialUnlock = null;
     state.tutorialOrderNumber = 1;
@@ -1179,6 +1273,7 @@ export function createKitchen(options = {}) {
       coins: state.coins,
       potsUnlocked: state.potsUnlocked,
       nextPotPrice: nextPotPrice(),
+      nextIngredient: getNextShopIngredient(),
     };
 
     if (failed) {
@@ -1324,6 +1419,7 @@ export function createKitchen(options = {}) {
     if (state.settlement) {
       state.settlement.coins = state.coins;
       state.settlement.unlockedCount = state.unlockedIngredients.length;
+      state.settlement.nextIngredient = getNextShopIngredient();
     }
     pushPopup('解锁' + item.name + '!', '#ffd166', state.selectedPotId);
     setNotice('已解锁「' + item.name + '」(-¥' + price + ')，本关立即可点！', 'good', 3.0);
@@ -1475,14 +1571,15 @@ export function createKitchen(options = {}) {
     pot.subStep = 'base';
     pot.targetCustomerId = customer ? customer.id : null;
     if (customer) state.selectedCustomerId = customer.id;
-    pot.order = customer ? {
+    pot.order = customer ? normalizeOrder({
       spice: customer.order.spice,
       avoid: [...customer.order.avoid],
+      required: [...(customer.order.required || [])],
       baseRequired: [...customer.order.baseRequired],
       extras: [...customer.order.extras],
       garnishRequired: [...customer.order.garnishRequired],
       reward: customer.order.reward,
-    } : createOrder(currentConfig());
+    }) : createOrder(currentConfig());
     pot.flashTimer = 0.25;
     pushPopup('+螺蛳汤', '#f4c97a', pot.id);
     setNotice((pot.id + 1) + '号锅已加螺蛳汤！下一步：点「加米粉」', 'info');
@@ -1924,7 +2021,8 @@ export function createKitchen(options = {}) {
 
     let tutorialUnlocked = null;
     if (state.level === 1 && state.isTutorial) {
-      tutorialUnlocked = unlockNextTutorialIngredient(customer.order);
+      // BRIEF-v6：第 1 关严格固定 3 样基础配菜（酸笋/腐竹/花生），不中途自动解锁其它料；
+      // 玩家赚到金币后再自行选择买第 2/3 口锅与解锁新配菜。
       // 第 1、2 单不计时结束后立即切离「不计时」态，避免第 3 单到场前间隙 HUD 残留不计时字样；
       // 一次性倒计时引入文案仍严格在第 3 单到场瞬间触发一次。
       if (state.servedCount >= 2 && !state.timerVisible) {
@@ -2489,6 +2587,8 @@ export function createKitchen(options = {}) {
     buyPot,
     unlockIngredient,
     isIngredientUnlocked,
+    getUnlockedPots,
+    getNextShopIngredient,
     getUnlockedIngredients,
     getAvailableIngredients,
     getVisibleIngredients,

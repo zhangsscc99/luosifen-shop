@@ -237,17 +237,20 @@ export function detailLayout(box, opts = null) {
     });
   }
 
-  // 7. 结算页按钮（全在 box 内，互不重叠，远大于 88×88）
+  // 7. 结算页按钮（全在 box 内，互不重叠，远大于 88×88；含「解锁新配菜」+「买新锅」+「下一关」）
   const cardW = Math.min(w - 24, 620);
   const cardH = Math.min(h - 60, 960);
   const cardX = x + (w - cardW) / 2;
   const cardY = y + (h - cardH) / 2;
-  const setBtnH = Math.max(MIN_HIT + 12, 102);
-  const setGap = 16;
+  const setBtnH = Math.max(MIN_HIT + 8, 96);
+  const setGap = 14;
   const setBtnW = (cardW - 48 - setGap) / 2;
-  const setBtnY = cardY + cardH - setBtnH - 24;
+  const setBtnY = cardY + cardH - setBtnH - 20;
+  const unlockBtnH = Math.max(MIN_HIT + 2, 90);
+  const unlockBtnY = setBtnY - unlockBtnH - 12;
   const settlement = {
     card: { x: cardX, y: cardY, w: cardW, h: cardH },
+    unlockIngBtn: { x: cardX + 24, y: unlockBtnY, w: cardW - 48, h: unlockBtnH },
     buyPotBtn: { x: cardX + 24, y: setBtnY, w: setBtnW, h: setBtnH },
     nextLevelBtn: { x: cardX + 24 + setBtnW + setGap, y: setBtnY, w: setBtnW, h: setBtnH },
     retryLevelBtn: { x: cardX + 24, y: setBtnY, w: cardW - 48, h: setBtnH },

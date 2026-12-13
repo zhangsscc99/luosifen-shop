@@ -96,6 +96,19 @@ export function createScene() {
         }
         return;
       }
+      if (b.settlement.unlockIngBtn && inside(p, b.settlement.unlockIngBtn)) {
+        const nextIng = st.settlement?.nextIngredient;
+        if (nextIng) {
+          const res = k.unlockIngredient(nextIng.id);
+          if (res.ok) {
+            cachedLayout = null;
+            app.store.saveProgress();
+            app.vibrate();
+          }
+          app.invalidate();
+        }
+        return;
+      }
       if (inside(p, b.settlement.buyPotBtn)) {
         const res = k.buyPot();
         if (res.ok) {
@@ -206,7 +219,7 @@ export function createScene() {
     // 1. 顾客队列点击：若当前选中锅沸腾且匹配 -> 直接端粉交付！否则聚焦该顾客单
     for (let i = 0; i < b.customers.length; i++) {
       if (!inside(p, b.customers[i])) continue;
-      const customer = st.customers[i];
+      const customer = st.queueCap === 1 ? st.customers[0] : st.customers[i];
       if (!customer) return;
       const curPot = st.pots[st.selectedPotId];
       if (curPot && curPot.stage === 'boiling' && matchesOrder(curPot, customer.order)) {
@@ -405,11 +418,11 @@ export function createScene() {
       { label: '砂锅 / 已解锁配料', value: s.potsUnlocked + '/' + MAX_POTS + ' 口 · ' + s.unlockedCount + '/' + s.totalIngredients + ' 碟', color: THEME.ink },
     ];
 
-    const btnTop = b.settlement.retryLevelBtn.y;
-    const availForRowsAndCallout = btnTop - ledgerY - 16;
+    const btnTop = isFail ? b.settlement.retryLevelBtn.y : b.settlement.unlockIngBtn.y;
+    const availForRowsAndCallout = btnTop - ledgerY - 14;
     const needCallout = isFail || s.tutorialJustEnded;
-    const calloutH = needCallout ? 96 : 0;
-    const rowH = Math.min(64, Math.floor((availForRowsAndCallout - calloutH - (needCallout ? 14 : 0)) / rows.length));
+    const calloutH = needCallout ? 88 : 0;
+    const rowH = Math.min(58, Math.floor((availForRowsAndCallout - calloutH - (needCallout ? 10 : 0)) / rows.length));
 
     rows.forEach((row, idx) => {
       const ry = ledgerY + idx * rowH;
@@ -473,7 +486,35 @@ export function createScene() {
       ctx.stroke();
       drawText(ctx, font, '教学关结束：我看不到提示了！', cx, calloutY + 30, 22, '#b91c1c', 'center', ledgerW - 24);
       drawText(ctx, font, '后面没有提示了，靠你自己看订单', cx, calloutY + 66, 20, '#8f340c', 'center', ledgerW - 24);
+    } else if (b.settlement.unlockIngBtn.y - calloutY >= 78) {
+      const tipBoxH = Math.min(76, b.settlement.unlockIngBtn.y - calloutY - 12);
+      ctx.fillStyle = '#fff3d6';
+      roundRect(ctx, ledgerX, calloutY + 4, ledgerW, tipBoxH, 14);
+      ctx.fill();
+      ctx.strokeStyle = '#d69738';
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+      drawText(ctx, font, '赚到金币啦！先选买新砂锅或解锁新配菜，再去下一关', cx, calloutY + 4 + tipBoxH / 2, 20, '#7c3a10', 'center', ledgerW - 24);
     }
+
+    // 解锁新配菜商店按钮（赚了钱后自主选择买锅或解锁新配菜）
+    const ub = b.settlement.unlockIngBtn;
+    const nextIng = s.nextIngredient;
+    const canUnlockIng = Boolean(nextIng && s.coins >= nextIng.unlockPrice);
+    ctx.fillStyle = canUnlockIng ? '#1c8468' : '#d8cfc4';
+    roundRect(ctx, ub.x, ub.y, ub.w, ub.h, 18);
+    ctx.fill();
+    if (canUnlockIng) {
+      ctx.strokeStyle = '#9ef0c8';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+    }
+    const ingTitle = nextIng ? ('解锁新配菜：' + nextIng.name) : '全部 13 样配菜已解锁';
+    const ingSub = nextIng
+      ? (canUnlockIng ? ('花费 ¥' + nextIng.unlockPrice + '（永久解锁，后续关卡可用）') : ('需 ¥' + nextIng.unlockPrice + '（金币不足）'))
+      : '满配招牌菜单已齐备';
+    drawText(ctx, font, ingTitle, ub.x + ub.w / 2, ub.y + ub.h * 0.37, 24, canUnlockIng ? '#fff' : '#6f6458', 'center', ub.w - 20);
+    drawText(ctx, font, ingSub, ub.x + ub.w / 2, ub.y + ub.h * 0.73, 18, canUnlockIng ? '#e4fff2' : '#85796c', 'center', ub.w - 20);
 
     const bp = b.settlement.buyPotBtn;
     const price = s.nextPotPrice;

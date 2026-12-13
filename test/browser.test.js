@@ -11,6 +11,7 @@ const shotsDir = '/tmp/lsf-shots';
 const reviewDir = new URL('../docs/art-review-v3/', import.meta.url).pathname;
 const reviewV4Dir = new URL('../docs/art-review-v4/', import.meta.url).pathname;
 const reviewV5Dir = new URL('../docs/art-review-v5/', import.meta.url).pathname;
+const reviewV6Dir = new URL('../docs/art-review-v6/', import.meta.url).pathname;
 const mime = {
   html: 'text/html; charset=utf-8',
   js: 'text/javascript; charset=utf-8',
@@ -100,7 +101,7 @@ async function waitFor(fn, timeoutMs = 6000) {
 
 function findAvoidedIdFromLabels(labels) {
   for (const label of labels) {
-    const m = label.match(/不要([^\s✕]+)/);
+    const m = label.match(/不要[：:]?([^\s✕、/]+)/);
     if (m && NAME_TO_ID[m[1]]) return NAME_TO_ID[m[1]];
   }
   return null;
@@ -183,9 +184,11 @@ test('dev-only 浏览器入口（Feed / 教学关 / 正式关 / 失败重闯）�
     assert.ok(stats.uniqueColors >= 20, `Detail DPR=${dpr} 视觉色彩过于单一: ${stats.uniqueColors}`);
 
     const labels = await getLabels();
-    for (const mustHave of ['第1关·教学', '不计时', '不加辣', '加汤水', '加米粉', '垃圾桶', '酸笋', '花生', '青菜', '买新砂锅', '¥20', '¥25', '点这里加汤水']) {
+    for (const mustHave of ['第1关·教学', '不计时', '三样都要', '要：酸笋、腐竹、花生', '加汤水', '加米粉', '垃圾桶', '酸笋', '腐竹', '花生', '买第2口锅', '点这里加汤水']) {
       assert.ok(labels.includes(mustHave), `教学关第1单画面缺少关键元素: ${mustHave}`);
     }
+    assert.ok(!labels.includes('辣椒油'), '第1关不得出现辣椒油');
+    assert.ok(!labels.includes('¥20') && !labels.includes('¥25'), '第1关不得摆放锁定碟');
 
     const shot = await send('Page.captureScreenshot', { format: 'png' });
     writeFileSync(shotsDir + '/' + (dpr === 2 ? 'tutorial-level1.png' : 'detail-dpr1.png'), Buffer.from(shot.data, 'base64'));
@@ -197,7 +200,7 @@ test('dev-only 浏览器入口（Feed / 教学关 / 正式关 / 失败重闯）�
   // 2b. 第 2 关教学关：保留红叉忌口警示与辣度目标提示，验证点击忌口禁用键被安全拦截不报废
   const dbL2 = detailLayout(FALLBACK_DETAIL, { ingredientIds: visibleIdsForLevel(2) });
   await send('Emulation.setDeviceMetricsOverride', { width: 360, height: 780, deviceScaleFactor: 2, mobile: true });
-  await send('Page.navigate', { url: origin + '/?scene=detail&level=2' });
+  await send('Page.navigate', { url: origin + '/?scene=detail&level=2&unlock=muer,cong,chili&seed=1' });
   await enterCookable(dbL2);
   await waitFor(() => evaluate('window.__labels && window.__labels.has("第2关·教学") && window.__labels.has("辣椒油")'));
   await new Promise((r) => setTimeout(r, 180));
@@ -227,7 +230,7 @@ test('dev-only 浏览器入口（Feed / 教学关 / 正式关 / 失败重闯）�
   // 3. ?scene=detail&level=3 正式关（无任何提示）视觉对比 + 误加忌口判错丢桶 + 连续3错经营失败与重闯复位
   const dbL3 = detailLayout(FALLBACK_DETAIL, { ingredientIds: visibleIdsForLevel(3) });
   await send('Emulation.setDeviceMetricsOverride', { width: 360, height: 780, deviceScaleFactor: 2, mobile: true });
-  await send('Page.navigate', { url: origin + '/?scene=detail&level=3' });
+  await send('Page.navigate', { url: origin + '/?scene=detail&level=3&unlock=muer,cong,chili&seed=1' });
   await enterCookable(dbL3);
   await waitFor(() => evaluate('window.__labels && window.__labels.has("第3关·正式")'));
   await new Promise((r) => setTimeout(r, 180));
@@ -249,8 +252,9 @@ test('dev-only 浏览器入口（Feed / 教学关 / 正式关 / 失败重闯）�
   for (let round = 0; round < 3; round++) {
     await resetLabels();
     await new Promise((r) => setTimeout(r, 120));
+    const curState = await evaluate('window.__lsfState()');
     const curLabels = await getLabels();
-    const avoidId = findAvoidedIdFromLabels(curLabels);
+    const avoidId = curState.customers[0]?.order?.avoid?.[0] || findAvoidedIdFromLabels(curLabels);
     assert.ok(avoidId, '第 ' + (round + 1) + ' 轮未能读取订单忌口');
     const avoidRect = dbL3.ingredients.find((r) => r.id === avoidId);
     assert.ok(avoidRect, '第3关未找到忌口碟: ' + avoidId);
@@ -470,10 +474,12 @@ test('390px 主厨台实测、静止/沸腾帧差、横排6锅翻页与全景构
   assert.equal(await run(frameDelta), 0);
   await tap(d.pause);
 
-  // 自动派锅直煮第 1 单基础粉（加汤 -> 加粉 -> 酸笋 -> 开火 -> 沸腾 -> 出餐碗交付）
+  // 自动派锅直煮第 1 单（三样都要：加汤 -> 加粉 -> 酸笋/腐竹/花生 -> 开火 -> 沸腾 -> 出餐碗交付）
   await tap(d.actions.water);
   await tap(d.actions.noodles);
   await tap(d.ingredients.find((r) => r.id === 'suansun'));
+  await tap(d.ingredients.find((r) => r.id === 'fuzhu'));
+  await tap(d.ingredients.find((r) => r.id === 'huasheng'));
   await tap(d.actions.cook);
   await delay(1400);
   await savePng(shotsDir, 'cooking');
@@ -554,38 +560,37 @@ test('配料逐步解锁视觉与触控验收（第1关配料区、锁定碟买�
     await delay(160);
   };
 
-  const d = detailLayout(FALLBACK_DETAIL, { ingredientIds: visibleIdsForLevel(1) });
-  const huashengRect = d.ingredients.find((r) => r.id === 'huasheng');
-  const qingcaiRect = d.ingredients.find((r) => r.id === 'qingcai');
-  assert.ok(huashengRect && qingcaiRect);
+  const d = detailLayout(FALLBACK_DETAIL, { ingredientIds: visibleIdsForLevel(2) });
+  const muerRect = d.ingredients.find((r) => r.id === 'muer');
+  const chiliRect = d.ingredients.find((r) => r.id === 'chili');
+  assert.ok(muerRect && chiliRect);
 
-  // 1. 第 1 关开局（0 金币）：5 样可用 + 2 样锁定（花生 ¥20 / 青菜 ¥25），早期不摆一堆锁
+  // 1. 第 2 关开局（0 金币）：3 样基础可用 + 3 样锁定（木耳 ¥20 / 葱花 ¥22 / 辣椒油 ¥25）
   await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
-  await send('Page.navigate', { url: origin + '/?scene=detail' });
+  await send('Page.navigate', { url: origin + '/?scene=detail&level=2' });
   await waitFor(() => evaluate('window.__lsfState && window.__labels?.has("跳过")'));
   await tap(d.intro.skipBtn);
   await waitFor(() => evaluate('window.__lsfState && window.__lsfState().stage === "cookable"'), 10000);
   await evaluate('window.__labels.clear()');
   await waitFor(() => evaluate('window.__labels && window.__labels.has("加汤水") && window.__labels.has("¥20")'));
   await delay(220);
-  const l1Labels = await evaluate('[...window.__labels]');
+  const l2Labels = await evaluate('[...window.__labels]');
   for (const priceTag of ['¥20', '¥25']) {
-    assert.ok(l1Labels.includes(priceTag), '第1关锁定碟缺少解锁价格标签: ' + priceTag);
+    assert.ok(l2Labels.includes(priceTag), '第2关锁定碟缺少解锁价格标签: ' + priceTag);
   }
-  assert.ok(l1Labels.includes('招牌原味'), '第1关无已解锁加菜时应显示招牌原味订单');
-  assert.ok(!l1Labels.includes('可解锁'), '0 金币时不应有可解锁高亮');
+  assert.ok(!l2Labels.includes('可解锁'), '0 金币时不应有可解锁高亮');
   await savePng(shotsDir, 'unlock-01-level1-rack');
 
-  // 2. 点击买不起的锁定碟（花生 ¥20）：拦截提示金币不足 + 价格，不加料
+  // 2. 点击买不起的锁定碟（木耳 ¥20）：拦截提示金币不足 + 价格，不加料
   await evaluate('window.__labels.clear()');
-  await tap(huashengRect);
+  await tap(muerRect);
   await delay(120);
   const blockedLabels = await evaluate('[...window.__labels]');
   assert.ok(blockedLabels.some((l) => l.includes('金币不足') && l.includes('¥20')), '点击买不起的锁定碟应提示金币不足与价格');
   await savePng(shotsDir, 'unlock-02-unaffordable-tap');
 
-  // 3. 金币 ¥22（?scene=detail&coins=22）：买得起花生（¥20 金锁「可解锁」）与买不起青菜（¥25 灰锁）同屏对照
-  await send('Page.navigate', { url: origin + '/?scene=detail&coins=22' });
+  // 3. 金币 ¥22（?scene=detail&level=2&coins=22）：买得起木耳（¥20 金锁「可解锁」）与买不起辣椒油（¥25 灰锁）同屏对照
+  await send('Page.navigate', { url: origin + '/?scene=detail&level=2&coins=22' });
   await waitFor(() => evaluate('window.__lsfState && window.__labels?.has("跳过")'));
   await tap(d.intro.skipBtn);
   await waitFor(() => evaluate('window.__lsfState && window.__lsfState().stage === "cookable"'), 10000);
@@ -593,22 +598,22 @@ test('配料逐步解锁视觉与触控验收（第1关配料区、锁定碟买�
   await waitFor(() => evaluate('window.__labels && window.__labels.has("可解锁") && window.__labels.has("¥25")'));
   await delay(220);
   const affordLabels = await evaluate('[...window.__labels]');
-  assert.ok(affordLabels.includes('可解锁'), '金币 ≥ ¥20 时花生应显示可解锁高亮态');
+  assert.ok(affordLabels.includes('可解锁'), '金币 ≥ ¥20 时木耳应显示可解锁高亮态');
   assert.ok(affordLabels.includes('22'), 'HUD 应显示当前金币 22');
   await savePng(shotsDir, 'unlock-03-affordable-gold');
   await savePng(reviewDir, '05-lock-affordable-unaffordable');
 
-  // 4. 点击花生（¥20）完成解锁：扣钱 22 -> 2，花生碟立即可点（无 ¥20 标签），余钱 ¥2 不足青菜（可解锁消失）
+  // 4. 点击木耳（¥20）完成解锁：扣钱 22 -> 2，木耳碟立即可点（无 ¥20 标签），余钱 ¥2 不足辣椒油（可解锁消失）
   await evaluate('window.__labels.clear()');
-  await tap(huashengRect);
-  await waitFor(() => evaluate('window.__labels && [...window.__labels].some((l) => l.includes("已解锁「花生」"))'));
+  await tap(muerRect);
+  await waitFor(() => evaluate('window.__labels && [...window.__labels].some((l) => l.includes("已解锁「木耳」"))'));
   await evaluate('window.__labels.clear()');
   await waitFor(() => evaluate('window.__labels && window.__labels.has("加汤水") && window.__labels.has("¥25")'));
   const afterUnlockLabels = await evaluate('[...window.__labels]');
-  assert.ok(afterUnlockLabels.includes('2'), '解锁花生 ¥20 后金币应从 22 扣至 2，实际标签: ' + JSON.stringify(afterUnlockLabels));
-  assert.ok(!afterUnlockLabels.includes('¥20'), '花生解锁后不应再显示 ¥20 锁价标签');
-  assert.ok(!afterUnlockLabels.includes('可解锁'), '余钱 ¥2 不足以买青菜（¥25）');
-  assert.ok(afterUnlockLabels.some((l) => l.includes('已解锁「花生」') && l.includes('本关立即可点')), '应提示解锁成功并本关立即可点');
+  assert.ok(afterUnlockLabels.includes('2'), '解锁木耳 ¥20 后金币应从 22 扣至 2，实际标签: ' + JSON.stringify(afterUnlockLabels));
+  assert.ok(!afterUnlockLabels.includes('¥20'), '木耳解锁后不应再显示 ¥20 锁价标签');
+  assert.ok(!afterUnlockLabels.includes('可解锁'), '余钱 ¥2 不足以买辣椒油（¥25）');
+  assert.ok(afterUnlockLabels.some((l) => l.includes('已解锁「木耳」') && l.includes('本关立即可点')), '应提示解锁成功并本关立即可点');
   await savePng(shotsDir, 'unlock-04-unlocked-active');
   await savePng(reviewDir, '05b-unlocked-active');
 });
@@ -721,8 +726,8 @@ test('BRIEF-v4 视觉与交互总验收（聚光亮度≥1.6×、大字高对比
     })()`);
   };
 
-  // 1. 打开 ?scene=detail（第 1 关第 1 单基础粉：仅 1 位顾客、不计时、聚光指向「加汤水」）
-  const d1 = detailLayout(FALLBACK_DETAIL, { ingredientIds: ['suansun', 'huasheng', 'qingcai'] });
+  // 1. 打开 ?scene=detail（第 1 关第 1 单三样都要：仅 1 位顾客、1 锅 3 碟、不计时、聚光指向「加汤水」）
+  const d1 = detailLayout(FALLBACK_DETAIL, { ingredientIds: ['suansun', 'fuzhu', 'huasheng'] });
   await send('Emulation.setDeviceMetricsOverride', { width: cssW, height: cssH, deviceScaleFactor: dpr, mobile: true });
   await send('Page.navigate', { url: origin + '/?scene=detail' });
   await waitFor(() => evaluate('window.__lsfState && window.__labels?.has("跳过")'));
@@ -736,7 +741,7 @@ test('BRIEF-v4 视觉与交互总验收（聚光亮度≥1.6×、大字高对比
   assert.ok(l1Labels.includes('不计时'), '第 1 单 HUD 应显示灰色不计时状态');
   assert.ok(!l1Labels.some((l) => /^\d+s$/.test(l)), '第 1 单不得显示倒计时秒数');
   assert.ok(!l1Labels.includes('点餐中'), '教学关串行队列=1，不得出现多余占位顾客');
-  assert.ok(l1Labels.includes('不加辣'), '第 1 单基础粉应标明不加辣');
+  assert.ok(l1Labels.includes('三样都要'), '第 1 单应正面写明三样都要');
 
   const waterCheck = await measureSpotlightAndWiggle(d1.actions.water, { x: 420, y: 240, w: 240, h: 180 });
   const waterBubble = await measureBubbleDraw('点这里加汤水');
@@ -768,34 +773,36 @@ test('BRIEF-v4 视觉与交互总验收（聚光亮度≥1.6×、大字高对比
   // 截图 2：聚光大字气泡引导（高亮配料碟 + 周围压暗 + 大字高对比气泡）
   await saveV4('02-spotlight-bubble-guide');
 
-  // 2. 完成第 1 单 -> 自动解锁「木耳」 -> 完成第 2 单 -> 自动解锁「辣椒油」 -> 实景迎来第 3 单倒计时引入瞬间！
+  // 2. 完成第 1 单（三样都要） -> 迎来第 2 单（要：酸笋、花生 / 不要：腐竹，仍不计时） -> 完成第 2 单 -> 迎来第 3 单倒计时引入瞬间！
   await tap(suansunRect);
+  await tap(d1.ingredients.find((r) => r.id === 'fuzhu'));
+  await tap(d1.ingredients.find((r) => r.id === 'huasheng'));
   await tap(d1.actions.cook);
   await waitFor(() => evaluate('window.__labels && window.__labels.has("趁热交付")'), 9000);
   await tap(d1.actions.bowl);
 
-  // 等待第 2 单到场并完成入店报单演出（解锁木耳，仍不计时）
+  // 等待第 2 单到场并完成入店报单演出（少一样：不要腐竹，仍不计时）
   await waitFor(() => evaluate('window.__lsfState && window.__lsfState().customers.length === 1 && window.__lsfState().stage === "cookable"'), 9000);
   await evaluate('window.__labels.clear()');
-  await waitFor(() => evaluate('window.__labels && window.__labels.has("木耳") && window.__labels.has("点这里加汤水")'), 6000);
+  await waitFor(() => evaluate('window.__labels && window.__labels.has("不要：腐竹") && window.__labels.has("点这里加汤水")'), 6000);
   const o2Labels = await evaluate('[...window.__labels]');
   assert.ok(o2Labels.includes('不计时'), '第 2 单应仍处于不计时状态');
   assert.ok(!o2Labels.some((l) => /^\d+s$/.test(l)), '第 2 单不得提前显示倒计时');
+  assert.ok(o2Labels.includes('要：酸笋、花生'), '第 2 单必须正面列出要：酸笋、花生');
 
-  const d2 = detailLayout(FALLBACK_DETAIL, { ingredientIds: ['suansun', 'muer', 'huasheng', 'qingcai'] });
-  await tap(d2.actions.water);
-  await tap(d2.actions.noodles);
-  await tap(d2.ingredients.find((r) => r.id === 'suansun'));
-  await tap(d2.ingredients.find((r) => r.id === 'muer'));
-  await tap(d2.actions.cook);
+  await tap(d1.actions.water);
+  await tap(d1.actions.noodles);
+  await tap(d1.ingredients.find((r) => r.id === 'suansun'));
+  await tap(d1.ingredients.find((r) => r.id === 'huasheng'));
+  await tap(d1.actions.cook);
   await waitFor(() => evaluate('window.__labels && window.__labels.has("趁热交付")'), 9000);
-  await tap(d2.actions.bowl);
+  await tap(d1.actions.bowl);
 
-  // 等待第 3 单到场并完成入店报单演出：倒计时正式激活 + 一次性明确提示 + 辣椒油解锁 + 1勺辣！
+  // 等待第 3 单到场并完成入店报单演出：倒计时正式激活 + 一次性明确提示 + 要：腐竹、花生 / 不要：酸笋！
   await waitFor(() => evaluate('window.__lsfState && window.__lsfState().customers.length === 1 && window.__lsfState().stage === "cookable"'), 9000);
   await evaluate('window.__labels.clear()');
   await waitFor(
-    () => evaluate('window.__labels && [...window.__labels].some((l) => l.includes("从现在开始有倒计时了")) && window.__labels.has("辣椒油")'),
+    () => evaluate('window.__labels && [...window.__labels].some((l) => l.includes("从现在开始有倒计时了"))'),
     6000
   );
   await delay(180);
@@ -803,14 +810,14 @@ test('BRIEF-v4 视觉与交互总验收（聚光亮度≥1.6×、大字高对比
   assert.ok(o3Labels.some((l) => l.includes('从现在开始有倒计时了')), '第 3 单必须弹出一次性倒计时引入提示');
   assert.ok(o3Labels.some((l) => /^\d+s$/.test(l)), '第 3 单 HUD 计时槽必须从不计时切换为激活倒计时');
   assert.ok(!o3Labels.includes('不计时'), '第 3 单激活后不得再显示不计时');
-  assert.ok(o3Labels.includes('1勺辣'), '第 3 单订单应引入 1 勺辣');
+  assert.ok(o3Labels.includes('要：腐竹、花生') && o3Labels.includes('不要：酸笋'), '第 3 单应正反写清要与不要');
 
-  // 截图 3：第 3 单引入倒计时瞬间（HUD 计时激活 + 顶部一次性提示条 + 1勺辣 + 辣椒油解锁）
+  // 截图 3：第 3 单引入倒计时瞬间（HUD 计时激活 + 顶部一次性提示条 + 少一样订单卡）
   await saveV4('03-order3-timer-intro');
 
-  // 3. 正式关（第 3 关）多人排队对照截图：导航至 ?scene=detail&level=3&pots=4&customers=3，呈现 3 位实单排队 + 全程倒计时 + 零提示
+  // 3. 正式关（第 3 关）多人排队对照截图：导航至 ?scene=detail&level=3&pots=4&customers=3&unlock=muer,cong,chili&seed=1
   const d3 = detailLayout(FALLBACK_DETAIL, { ingredientIds: visibleIdsForLevel(3) });
-  await send('Page.navigate', { url: origin + '/?scene=detail&level=3&pots=4&customers=3' });
+  await send('Page.navigate', { url: origin + '/?scene=detail&level=3&pots=4&customers=3&unlock=muer,cong,chili&seed=1' });
   await waitFor(() => evaluate('window.__lsfState && window.__labels?.has("跳过")'));
   await tap(d3.intro.skipBtn);
   await waitFor(() => evaluate('window.__lsfState && window.__lsfState().stage === "cookable" && window.__lsfState().customers.every(c => c.entrance?.stage === "cookable")'), 10000);
@@ -929,7 +936,7 @@ test('BRIEF-v5 先演再玩端到端验收（开场介绍只播一次、跳过�
     })()`);
   };
 
-  const d1 = detailLayout(FALLBACK_DETAIL, { ingredientIds: ['suansun', 'huasheng', 'qingcai'] });
+  const d1 = detailLayout(FALLBACK_DETAIL, { ingredientIds: ['suansun', 'fuzhu', 'huasheng'] });
 
   // 1. 首次进入 ?scene=detail：初始阶段必须为 intro，大字气泡 ≥ 屏宽 0.06，跳过按钮 ≥88×88 在安全区内
   await send('Emulation.setDeviceMetricsOverride', { width: cssW, height: cssH, deviceScaleFactor: dpr, mobile: true });
@@ -1039,9 +1046,118 @@ test('BRIEF-v5 先演再玩端到端验收（开场介绍只播一次、跳过�
 
   // 6. 第 2 关（含红叉忌口项）报单气泡截图对照
   const d2 = detailLayout(FALLBACK_DETAIL, { ingredientIds: visibleIdsForLevel(2) });
-  await send('Page.navigate', { url: origin + '/?scene=detail&level=2' });
+  await send('Page.navigate', { url: origin + '/?scene=detail&level=2&unlock=muer,cong,chili&seed=1' });
   await waitFor(() => evaluate('window.__lsfState && window.__labels?.has("跳过")'));
   await tap(d2.intro.skipBtn, 40);
   await waitFor(() => evaluate('window.__lsfState && window.__lsfState().customers[0]?.entrance?.calloutVisible === true'), 5000);
   await saveV5('07-reveal-avoid-redcross');
+});
+
+test('BRIEF-v6 端到端视觉与交互验收（1锅3碟无锁定、全加订单、少一样订单、买锅与解锁配菜界面，截图存 docs/art-review-v6/）', { timeout: 60000 }, async (t) => {
+  const origin = await serveApp(t);
+  const send = await launchChrome(t);
+  mkdirSync(reviewV6Dir, { recursive: true });
+  await send('Page.enable');
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: '(' + observeLabels + ')()' });
+
+  const evaluate = async (expr) => {
+    const { result, exceptionDetails } = await send('Runtime.evaluate', {
+      expression: expr,
+      awaitPromise: true,
+      returnByValue: true,
+    });
+    if (exceptionDetails) throw new Error(exceptionDetails.exception?.description || exceptionDetails.text);
+    return result.value;
+  };
+  const delay = (ms) => new Promise((r) => setTimeout(r, ms));
+  const saveV6 = async (name) => {
+    const img = await send('Page.captureScreenshot', { format: 'png' });
+    writeFileSync(reviewV6Dir + name + '.png', Buffer.from(img.data, 'base64'));
+  };
+
+  const cssW = 390;
+  const cssH = 844;
+  const dpr = 2;
+  const scale = cssH / 1560;
+  const dx = cssW / 2 - 360 * scale;
+  const tap = async (r, waitMs = 130) => {
+    const x = (r.x + r.w / 2) * scale + dx;
+    const y = (r.y + r.h / 2) * scale;
+    await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y, id: 1 }] });
+    await delay(35);
+    await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    if (waitMs > 0) await delay(waitMs);
+  };
+
+  const d1 = detailLayout(FALLBACK_DETAIL, { ingredientIds: ['suansun', 'fuzhu', 'huasheng'] });
+  await send('Emulation.setDeviceMetricsOverride', { width: cssW, height: cssH, deviceScaleFactor: dpr, mobile: true });
+
+  // 1. 打开 ?scene=detail（第 1 关第 1 单：全加「三样都要」）
+  await send('Page.navigate', { url: origin + '/?scene=detail' });
+  await waitFor(() => evaluate('window.__lsfState && window.__labels?.has("跳过")'));
+  await tap(d1.intro.skipBtn, 40);
+
+  // 等待报单气泡完整出现，拍截图 2：全加订单（「三样都要」+「要：酸笋、腐竹、花生」+ 完整报单气泡）
+  await waitFor(() => evaluate('window.__lsfState && window.__lsfState().customers[0]?.entrance?.calloutVisible === true'), 6000);
+  await delay(120);
+  const st1 = await evaluate('window.__lsfState()');
+  assert.equal(st1.pots.length, 1, '第 1 关开局 pots.length 必须 === 1');
+  assert.equal(st1.visibleIngredients.length, 3, '第 1 关可见配菜必须 === 3');
+  assert.deepEqual(st1.visibleIngredients, ['suansun', 'fuzhu', 'huasheng']);
+  assert.deepEqual(st1.customers[0].order.required, ['suansun', 'fuzhu', 'huasheng']);
+  assert.deepEqual(st1.customers[0].order.avoid, []);
+  const allThreeLabels = await evaluate('[...window.__labels]');
+  assert.ok(allThreeLabels.includes('三样都要'), '全加订单卡必须写明「三样都要」');
+  assert.ok(allThreeLabels.includes('要：酸笋、腐竹、花生'), '全加订单卡必须列出三样配菜');
+  await saveV6('02-order-all-three');
+
+  // 进入 cookable 后轻点暂停键（移除聚光压暗）拍摄清晰全亮主厨台：1 口砂锅 + 2 空灶位购买位 + 3 样固定配菜碟无锁定碟
+  await waitFor(() => evaluate('window.__lsfState && window.__lsfState().stage === "cookable"'), 6000);
+  await evaluate('window.__labels.clear()');
+  await tap(d1.pause, 160);
+  const benchLabels = await evaluate('[...window.__labels]');
+  for (const must of ['1 号锅', '买第2口锅', '3 号空位', '酸笋', '腐竹', '花生', '三样都要', '要：酸笋、腐竹、花生']) {
+    assert.ok(benchLabels.includes(must), '1锅3碟主厨台缺少关键标识: ' + must);
+  }
+  assert.ok(!benchLabels.includes('辣椒油') && !benchLabels.includes('木耳'), '第1关不得出现其它配料或辣度');
+  await saveV6('01-level1-1pot-3dishes');
+  await tap(d1.pause, 120);
+
+  // 2. 真实打开第 1 关第 2 单（少一样订单：要：酸笋、花生 / 不要：腐竹）
+  await send('Page.navigate', { url: origin + '/?scene=detail&order=2' });
+  await waitFor(() => evaluate('window.__lsfState && window.__labels?.has("跳过")'));
+  await tap(d1.intro.skipBtn, 40);
+  await waitFor(() => evaluate('window.__lsfState && window.__lsfState().customers[0]?.entrance?.calloutVisible === true'), 6000);
+  await delay(120);
+  const st2 = await evaluate('window.__lsfState()');
+  assert.deepEqual(st2.customers[0].order.required, ['suansun', 'huasheng']);
+  assert.deepEqual(st2.customers[0].order.avoid, ['fuzhu']);
+  const missLabels = await evaluate('[...window.__labels]');
+  assert.ok(missLabels.includes('要：酸笋、花生'), '少一样订单卡必须正面写明「要：酸笋、花生」');
+  assert.ok(missLabels.includes('不要：腐竹'), '少一样订单卡必须反面写明「不要：腐竹」');
+  await saveV6('03-order-missing-one');
+
+  // 3. 第 1 关打完结算商店（买锅 + 解锁新配菜界面），验证真实点击买第 2 口锅与解锁木耳
+  await send('Page.navigate', { url: origin + '/?scene=detail&shop=1&coins=160' });
+  await waitFor(() => evaluate('window.__lsfState && window.__lsfState().phase === "settlement" && window.__labels?.has("买第2口锅")'), 6000);
+  await delay(180);
+  const shopLabels = await evaluate('[...window.__labels]');
+  assert.ok(shopLabels.includes('买第2口锅'), '买锅界面必须显示「买第2口锅」');
+  assert.ok(shopLabels.includes('花费 ¥45'), '买第2口锅应显示亲民价格 ¥45');
+  assert.ok(shopLabels.some((l) => l.includes('解锁新配菜：木耳')), '结算商店应显示首个可解锁配菜木耳');
+  await saveV6('04-shop-buy-pot');
+
+  // 点击买第 2 口锅（¥45）+ 点击解锁木耳（¥20）+ 进入第 2 关验证实景生效
+  await tap(d1.settlement.buyPotBtn, 160);
+  await tap(d1.settlement.unlockIngBtn, 160);
+  const afterBuy = await evaluate('window.__lsfState()');
+  assert.equal(afterBuy.pots.length, 2, '购买后应拥有 2 口砂锅');
+  assert.equal(afterBuy.coins, 160 - 45 - 20, '买锅 ¥45 + 解锁木耳 ¥20 后余额应为 ¥95');
+  assert.ok(afterBuy.unlockedIngredients.includes('muer'), '解锁后木耳应进入已解锁列表');
+  t.diagnostic(`v6 实测：开局 pots=${st1.pots.length}, L1 固定配菜=${st1.visibleIngredients.join('/')}, 买第2口锅(-¥45)+解锁木耳(-¥20)后 pots=${afterBuy.pots.length}, 余额=¥${afterBuy.coins}`);
+
+  await tap(d1.settlement.nextLevelBtn, 180);
+  await waitFor(() => evaluate('window.__lsfState && window.__lsfState().level === 2 && window.__lsfState().stage === "cookable"'), 10000);
+  await delay(160);
+  await saveV6('05-after-buy-pot2-level2');
 });
