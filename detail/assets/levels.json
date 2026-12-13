@@ -3,6 +3,7 @@
     {
       "level": 1,
       "title": "街角初开张",
+      "tutorial": true,
       "duration": 75,
       "spawnInterval": 9.0,
       "patience": 38,
@@ -11,11 +12,15 @@
       "maxExtras": 1,
       "basePool": ["suansun", "muer", "fuzhu", "huasheng"],
       "avoidPool": ["cong", "xiangcai", "suansun"],
-      "maxAvoid": 1
+      "maxAvoid": 1,
+      "maxLoss": 48,
+      "targetServed": 2,
+      "minNetCoins": 20
     },
     {
       "level": 2,
       "title": "午市客如云",
+      "tutorial": true,
       "duration": 80,
       "spawnInterval": 7.5,
       "patience": 34,
@@ -24,11 +29,15 @@
       "maxExtras": 2,
       "basePool": ["suansun", "muer", "fuzhu", "huasheng", "suandoujiao"],
       "avoidPool": ["cong", "xiangcai", "suansun", "huasheng", "muer"],
-      "maxAvoid": 1
+      "maxAvoid": 1,
+      "maxLoss": 48,
+      "targetServed": 3,
+      "minNetCoins": 30
     },
     {
       "level": 3,
       "title": "夜市爆单潮",
+      "tutorial": false,
       "duration": 85,
       "spawnInterval": 6.4,
       "patience": 30,
@@ -37,11 +46,15 @@
       "maxExtras": 2,
       "basePool": ["suansun", "muer", "fuzhu", "huasheng", "suandoujiao"],
       "avoidPool": ["cong", "xiangcai", "suansun", "huasheng", "muer"],
-      "maxAvoid": 2
+      "maxAvoid": 2,
+      "maxLoss": 36,
+      "targetServed": 3,
+      "minNetCoins": 40
     },
     {
       "level": 4,
       "title": "柳州老字号",
+      "tutorial": false,
       "duration": 90,
       "spawnInterval": 5.6,
       "patience": 27,
@@ -50,7 +63,10 @@
       "maxExtras": 2,
       "basePool": ["suansun", "muer", "fuzhu", "huasheng", "suandoujiao"],
       "avoidPool": ["cong", "xiangcai", "suansun", "huasheng", "muer"],
-      "maxAvoid": 2
+      "maxAvoid": 2,
+      "maxLoss": 36,
+      "targetServed": 4,
+      "minNetCoins": 50
     }
   ]
 }

@@ -316,8 +316,14 @@ async function loadFont() {
 }
 
 // ---------------- 启动 ----------------
-const browserDetail = !window.GameGlobal && !window.tt &&
-  (window.location.hash === '#detail' || new URLSearchParams(window.location.search).get('scene') === 'detail');
+const devParams = !window.GameGlobal && !window.tt ? new URLSearchParams(window.location.search) : null;
+const browserDetail = Boolean(
+  devParams && (window.location.hash === '#detail' || devParams.get('scene') === 'detail')
+);
+const devLevel = devParams ? Number(devParams.get('level')) : NaN;
+if (browserDetail && Number.isInteger(devLevel) && devLevel >= 1) {
+  kitchen.startLevel(devLevel);
+}
 const fallbackScene = browserDetail ? 'detail' : 'feed';
 box = layoutBox();
 

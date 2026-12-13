@@ -64,12 +64,13 @@ test('详情页所有命中区（顾客卡/6口锅/操作栏/垃圾桶/13个配�
       }
     }
 
-    // 结算页按钮命中区校验
+    // 结算页按钮命中区校验（通关双按钮 + 失败重闯按钮）
     const settlementRects = [
       { ...d.settlement.buyPotBtn, label: 'settlement-buyPot' },
       { ...d.settlement.nextLevelBtn, label: 'settlement-nextLevel' },
     ];
     assertHitRectsValid('Detail-Settlement', settlementRects, box);
+    assertHitRectsValid('Detail-FailedSettlement', [{ ...d.settlement.retryLevelBtn, label: 'settlement-retryLevel' }], box);
   }
 });
 

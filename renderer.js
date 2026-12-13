@@ -1,6 +1,6 @@
 // 程序化矢量绘制工具：螺蛳粉砂锅、13种柳州配料图标、顾客订单卡、背景与通用 UI 组件。
 // 零外链图片，不使用跨帧缓存 CanvasGradient，兼容抖音小站 Canvas 2D 与双 DPR。
-import { INGREDIENT_MAP, SPICE_SHORT, POT_PRICES, TRASH_LOSS } from './kitchen.js';
+import { INGREDIENT_MAP, SPICE_SHORT, POT_PRICES, BURN_LOSS } from './kitchen.js';
 
 export const THEME = {
   bgTop: '#fbf3e4',
@@ -294,7 +294,7 @@ export function drawIngredientIcon(ctx, id, cx, cy, r) {
 }
 
 export function drawClaypot(ctx, font, rect, pot, opts = {}) {
-  const { selected = false, animTime = 0, canBuy = false } = opts;
+  const { selected = false, animTime = 0, canBuy = false, isTutorial = true } = opts;
   const cx = rect.x + rect.w / 2;
   const cy = rect.y + rect.h * 0.52;
   const potR = Math.min(rect.w * 0.36, rect.h * 0.39);
@@ -483,7 +483,9 @@ export function drawClaypot(ctx, font, rect, pot, opts = {}) {
   } else if (pot.stage === 'seasoning') {
     if (pot.subStep === 'base') badge = '①加必配底料';
     else if (pot.subStep === 'extra') badge = '②加顾客配菜';
-    else badge = '③佐料+辣(' + pot.chiliSpoons + '/' + (pot.order?.spice || 1) + '勺)';
+    else badge = isTutorial
+      ? ('③佐料+辣(' + pot.chiliSpoons + '/' + (pot.order?.spice || 1) + '勺)')
+      : ('③佐料+辣(已加' + pot.chiliSpoons + '勺)');
     badgeBg = '#9c4c1c';
     badgeColor = '#fff7e6';
   } else if (pot.stage === 'cooking') {
@@ -500,7 +502,7 @@ export function drawClaypot(ctx, font, rect, pot, opts = {}) {
     badgeBg = '#c82333';
     badgeColor = '#fff';
   } else if (pot.stage === 'burnt') {
-    badge = '糊锅! -¥' + TRASH_LOSS;
+    badge = '糊锅! -¥' + BURN_LOSS;
     badgeBg = '#5c1414';
     badgeColor = '#ffb3b3';
   }
@@ -620,10 +622,21 @@ export function drawCustomerCard(ctx, font, rect, customer, opts = {}) {
 }
 
 export function drawIngredientButton(ctx, font, rect, item, status) {
-  const { avoided, added, count, needed, isChili, targetSpice, chiliSpoons } = status;
+  const {
+    avoidWarning = false,
+    blockedFlash = false,
+    added = false,
+    count = 0,
+    needed = false,
+    isChili = false,
+    showSpiceTarget = false,
+    targetSpice = null,
+    spiceHint = '',
+    chiliSpoons = 0,
+  } = status;
 
-  // 背景底色
-  if (avoided) ctx.fillStyle = '#e6ded7';
+  // 背景底色（仅教学关 avoidWarning=true 显示禁用灰底，正式关恢复完全正常外观）
+  if (avoidWarning) ctx.fillStyle = blockedFlash ? '#f9d0d0' : '#dfd8d0';
   else if (isChili) ctx.fillStyle = needed ? '#fff0ec' : '#fff8f5';
   else if (added) ctx.fillStyle = '#e8f7ee';
   else if (needed) ctx.fillStyle = '#fff9e6';
@@ -633,9 +646,9 @@ export function drawIngredientButton(ctx, font, rect, item, status) {
   ctx.fill();
 
   // 边框
-  if (avoided) {
-    ctx.strokeStyle = '#d64545';
-    ctx.lineWidth = 2.5;
+  if (avoidWarning) {
+    ctx.strokeStyle = blockedFlash ? '#b01212' : '#d62828';
+    ctx.lineWidth = blockedFlash ? 4.2 : 2.8;
   } else if (needed) {
     ctx.strokeStyle = isChili ? '#e03526' : '#e89b1c';
     ctx.lineWidth = 3.2;
@@ -650,8 +663,8 @@ export function drawIngredientButton(ctx, font, rect, item, status) {
   ctx.stroke();
 
   if (isChili) {
-    // 辣椒油大按钮：左侧图标 + 中间名称与单勺感 + 右侧 1/2/3 勺进度槽（自适应窄 safeArea 防重叠）
-    const badgeW = Math.min(86, Math.max(72, Math.floor(rect.w * 0.34)));
+    // 辣椒油大按钮：教学关显示「此单要 X 勺」+ 目标勺数槽；正式关不提示目标勺数，仅展示已加勺数
+    const badgeW = Math.min(92, Math.max(74, Math.floor(rect.w * 0.35)));
     const badgeX = rect.x + rect.w - badgeW - 8;
     const badgeY = rect.y + 10;
     const badgeH = rect.h - 20;
@@ -661,34 +674,58 @@ export function drawIngredientButton(ctx, font, rect, item, status) {
     drawIngredientIcon(ctx, 'chili', iconX, rect.y + rect.h * 0.5, iconR);
 
     const textX = iconX + iconR + 10;
-    const textMaxW = Math.max(48, badgeX - textX - 8);
-    drawText(ctx, font, '辣椒油', textX, rect.y + rect.h * 0.35, 22, '#b81d13', 'left', textMaxW);
-    drawText(ctx, font, '+1勺/点', textX, rect.y + rect.h * 0.67, 16, '#7c4c38', 'left', textMaxW);
+    const textMaxW = Math.max(52, badgeX - textX - 8);
+    drawText(ctx, font, '辣椒油', textX, rect.y + rect.h * 0.34, 22, '#b81d13', 'left', textMaxW);
+    drawText(
+      ctx,
+      font,
+      showSpiceTarget && spiceHint ? spiceHint : '+1勺/点',
+      textX,
+      rect.y + rect.h * 0.68,
+      showSpiceTarget ? 18 : 16,
+      showSpiceTarget ? '#c82333' : '#7c4c38',
+      'left',
+      textMaxW
+    );
 
     // 右侧勺数胶囊
     ctx.fillStyle = chiliSpoons > 0 ? '#d93223' : '#f3dfd9';
     roundRect(ctx, badgeX, badgeY, badgeW, badgeH, 12);
     ctx.fill();
+    const badgeText = showSpiceTarget && targetSpice
+      ? (chiliSpoons + '/' + targetSpice + '勺')
+      : ('已加' + chiliSpoons + '勺');
     drawText(
       ctx,
       font,
-      chiliSpoons + '/' + (targetSpice || 1) + '勺',
+      badgeText,
       badgeX + badgeW / 2,
       badgeY + badgeH * 0.36,
-      19,
+      showSpiceTarget ? 19 : 17,
       chiliSpoons > 0 ? '#fff' : '#8f2e24',
       'center',
       badgeW - 8
     );
-    // 3 格勺子点
+    // 3 格勺子点：正式关不高亮目标勺数，只亮已加勺数
     const dotStep = Math.min(24, (badgeW - 22) / 2);
     for (let s = 1; s <= 3; s++) {
       const dotX = badgeX + badgeW / 2 + (s - 2) * dotStep;
       const dotY = badgeY + badgeH * 0.74;
-      ctx.fillStyle = s <= chiliSpoons ? '#ffd166' : (s <= (targetSpice || 1) ? 'rgba(255,255,255,0.45)' : 'rgba(0,0,0,0.12)');
+      let dotFill = 'rgba(0,0,0,0.14)';
+      if (s <= chiliSpoons) {
+        dotFill = '#ffd166';
+      } else if (showSpiceTarget && targetSpice && s <= targetSpice) {
+        dotFill = 'rgba(255,255,255,0.65)';
+      }
+      ctx.fillStyle = dotFill;
       ctx.beginPath();
       ctx.arc(dotX, dotY, 6.5, 0, Math.PI * 2);
       ctx.fill();
+      if (showSpiceTarget && targetSpice && s <= targetSpice && s > chiliSpoons) {
+        ctx.strokeStyle = '#d93223';
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+      }
     }
     return;
   }
@@ -696,7 +733,7 @@ export function drawIngredientButton(ctx, font, rect, item, status) {
   // 普通配料按钮：图标 + 名字 + 一勺量感
   const iconR = Math.min(26, rect.w * 0.22, rect.h * 0.24);
   ctx.save();
-  if (avoided) ctx.globalAlpha = 0.38;
+  if (avoidWarning) ctx.globalAlpha = 0.3;
   drawIngredientIcon(ctx, item.id, rect.x + rect.w / 2, rect.y + rect.h * 0.34, iconR);
   ctx.restore();
 
@@ -707,26 +744,26 @@ export function drawIngredientButton(ctx, font, rect, item, status) {
     rect.x + rect.w / 2,
     rect.y + rect.h * 0.69,
     20,
-    avoided ? '#8a7e77' : THEME.ink,
+    avoidWarning ? '#8a7e77' : THEME.ink,
     'center',
     rect.w - 10
   );
   drawText(
     ctx,
     font,
-    avoided ? '不要加' : (added ? '已加 ' + count : item.unit),
+    avoidWarning ? '不要加·禁' : (added ? '已加 ' + count : item.unit),
     rect.x + rect.w / 2,
     rect.y + rect.h * 0.88,
     14,
-    avoided ? '#c72626' : (added ? '#1f8a4c' : '#8b6f56'),
+    avoidWarning ? '#c72626' : (added ? '#1f8a4c' : '#8b6f56'),
     'center',
     rect.w - 10
   );
 
-  // 忌口禁用警示红叉（SPEC §5.3 硬要求）
-  if (avoided) {
-    ctx.strokeStyle = 'rgba(214, 38, 38, 0.82)';
-    ctx.lineWidth = 4;
+  // 仅教学关展示忌口禁用红叉警示与「待加」角标；正式关不给任何提示
+  if (avoidWarning) {
+    ctx.strokeStyle = blockedFlash ? '#b01212' : 'rgba(214, 38, 38, 0.86)';
+    ctx.lineWidth = blockedFlash ? 5 : 4;
     ctx.beginPath();
     ctx.moveTo(rect.x + 14, rect.y + 12);
     ctx.lineTo(rect.x + rect.w - 14, rect.y + rect.h - 32);
@@ -737,7 +774,7 @@ export function drawIngredientButton(ctx, font, rect, item, status) {
     ctx.fillStyle = '#d62828';
     roundRect(ctx, rect.x + rect.w - 44, rect.y + 5, 39, 20, 8);
     ctx.fill();
-    drawText(ctx, font, '忌口', rect.x + rect.w - 24.5, rect.y + 15, 13, '#fff');
+    drawText(ctx, font, '禁加', rect.x + rect.w - 24.5, rect.y + 15, 13, '#fff');
   } else if (needed) {
     ctx.fillStyle = '#e89b1c';
     roundRect(ctx, rect.x + rect.w - 44, rect.y + 5, 39, 20, 8);

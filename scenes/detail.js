@@ -58,6 +58,17 @@ export function createScene() {
 
     // 结算阶段交互
     if (st.phase === 'settlement') {
+      if (st.settlement?.failed) {
+        // 经营失败结算页：只提供「重闯本关」，严禁买锅或跳过本关
+        if (inside(p, b.settlement.retryLevelBtn)) {
+          const res = k.retryLevel();
+          if (res.ok) {
+            app.vibrate();
+          }
+          app.invalidate();
+        }
+        return;
+      }
       if (inside(p, b.settlement.buyPotBtn)) {
         const res = k.buyPot();
         if (res.ok) {
@@ -68,9 +79,11 @@ export function createScene() {
         return;
       }
       if (inside(p, b.settlement.nextLevelBtn)) {
-        k.startNextLevel();
-        app.store.saveProgress();
-        app.vibrate();
+        const res = k.startNextLevel();
+        if (res.ok) {
+          app.store.saveProgress();
+          app.vibrate();
+        }
         app.invalidate();
         return;
       }
@@ -174,7 +187,7 @@ export function createScene() {
     for (const ingRect of b.ingredients) {
       if (!inside(p, ingRect)) continue;
       const res = k.addIngredient(ingRect.id);
-      if (res.ok || res.spoiled) app.vibrate();
+      if (res.ok || res.spoiled || res.blocked) app.vibrate();
       app.invalidate();
       return;
     }
@@ -187,31 +200,56 @@ export function createScene() {
     ctx.fill();
 
     const midY = h.y + h.h / 2;
-    drawText(ctx, font, '第' + st.level + '关', h.x + 18, midY, 24, '#ffd166', 'left');
+    const padY = 8;
+    const pillH = h.h - padY * 2;
 
-    const timeUrgent = st.timeLeft <= 12;
-    ctx.fillStyle = timeUrgent ? '#c82333' : '#573623';
-    roundRect(ctx, h.x + h.w * 0.25, h.y + 8, 134, h.h - 16, 12);
+    // 1. 关卡与教学/正式模式徽章
+    const modeW = Math.floor(h.w * 0.24);
+    ctx.fillStyle = st.isTutorial ? '#1f9d55' : '#b91c1c';
+    roundRect(ctx, h.x + 8, h.y + padY, modeW, pillH, 12);
     ctx.fill();
-    drawText(ctx, font, '余 ' + Math.ceil(st.timeLeft) + 's', h.x + h.w * 0.25 + 67, midY, 22, '#fff');
-
-    // 金币显示
-    ctx.fillStyle = '#573623';
-    roundRect(ctx, h.x + h.w * 0.48, h.y + 8, 168, h.h - 16, 12);
-    ctx.fill();
-    drawText(ctx, font, '金币 ¥' + st.coins, h.x + h.w * 0.48 + 84, midY, 22, '#ffd166', 'center', 156);
-
-    // 完成单数 & 锅数
     drawText(
       ctx,
       font,
-      st.servedCount + '单 · ' + st.potsUnlocked + '/' + MAX_POTS + '锅',
-      h.x + h.w - 14,
+      '第' + st.level + '关·' + (st.isTutorial ? '教学' : '正式'),
+      h.x + 8 + modeW / 2,
       midY,
       20,
+      '#fff',
+      'center',
+      modeW - 10
+    );
+
+    // 2. 剩余时间
+    const timeX = h.x + 14 + modeW;
+    const timeW = Math.floor(h.w * 0.19);
+    const timeUrgent = st.timeLeft <= 12;
+    ctx.fillStyle = timeUrgent ? '#c82333' : '#573623';
+    roundRect(ctx, timeX, h.y + padY, timeW, pillH, 12);
+    ctx.fill();
+    drawText(ctx, font, '余 ' + Math.ceil(st.timeLeft) + 's', timeX + timeW / 2, midY, 20, '#fff', 'center', timeW - 8);
+
+    // 3. 金币显示
+    const coinX = timeX + timeW + 8;
+    const coinW = Math.floor(h.w * 0.24);
+    ctx.fillStyle = '#573623';
+    roundRect(ctx, coinX, h.y + padY, coinW, pillH, 12);
+    ctx.fill();
+    drawText(ctx, font, '金币 ¥' + st.coins, coinX + coinW / 2, midY, 20, '#ffd166', 'center', coinW - 8);
+
+    // 4. 目标单数 & 锅数
+    const rightX = coinX + coinW + 8;
+    const rightW = Math.max(80, h.x + h.w - rightX - 10);
+    drawText(
+      ctx,
+      font,
+      st.servedCount + '/' + st.targetServed + '单·' + st.potsUnlocked + '/' + MAX_POTS + '锅',
+      h.x + h.w - 10,
+      midY,
+      19,
       '#f4e2ce',
       'right',
-      170
+      rightW
     );
   }
 
@@ -267,12 +305,20 @@ export function createScene() {
         cookBg = '#9e2a2b';
         cookTxt = '#ffd6d6';
       } else if (curPot.stage === 'seasoning' && curPot.subStep === 'finish') {
-        const garnishOk = curPot.order.garnishRequired.every((g) => curPot.added.includes(g));
-        const ready = garnishOk && curPot.chiliSpoons === curPot.order.spice;
-        cookLabel = '开火煮';
-        cookSub = ready ? '点击立即开煮!' : '先加佐料与辣油';
-        cookBg = ready ? '#df431e' : '#b86842';
-        cookTxt = '#fff';
+        if (st.isTutorial) {
+          const garnishOk = curPot.order.garnishRequired.every((g) => curPot.added.includes(g));
+          const ready = garnishOk && curPot.chiliSpoons === curPot.order.spice;
+          cookLabel = '开火煮';
+          cookSub = ready ? '点击立即开煮!' : '先加佐料与辣油';
+          cookBg = ready ? '#df431e' : '#b86842';
+          cookTxt = '#fff';
+        } else {
+          // 正式关不提前泄露辣度是否正好达标
+          cookLabel = '开火煮';
+          cookSub = '配料齐后点此开煮';
+          cookBg = '#df431e';
+          cookTxt = '#fff';
+        }
       }
     }
     ctx.fillStyle = cookBg;
@@ -312,12 +358,13 @@ export function createScene() {
     const s = st.settlement;
     if (!s) return;
     const card = b.settlement.card;
+    const isFail = Boolean(s.failed);
 
     // 卡片背景（画布内完整结算界面，非 DOM 弹窗）
-    ctx.fillStyle = '#fffaf0';
+    ctx.fillStyle = isFail ? '#fff6f6' : '#fffaf0';
     roundRect(ctx, card.x, card.y, card.w, card.h, 24);
     ctx.fill();
-    ctx.strokeStyle = '#d98a1c';
+    ctx.strokeStyle = isFail ? '#d62828' : '#d98a1c';
     ctx.lineWidth = 4;
     ctx.stroke();
 
@@ -325,41 +372,111 @@ export function createScene() {
     drawText(
       ctx,
       font,
-      s.endReason === 'time_up' ? '第 ' + s.level + ' 关 · 打烊结算' : '连续失误 · 本关结束',
+      isFail ? ('第 ' + s.level + ' 关 · 经营失败') : ('第 ' + s.level + ' 关 · 打烊通关'),
       cx,
-      card.y + 62,
-      38,
-      THEME.ink,
+      card.y + 54,
+      36,
+      isFail ? '#b91c1c' : THEME.ink,
       'center',
       card.w - 40
     );
-    drawText(ctx, font, s.title, cx, card.y + 106, 22, THEME.inkSoft);
+
+    let subTitle = s.title + (s.isTutorial ? '（教学关）' : '（正式关）');
+    if (isFail) {
+      if (s.failReason === 'too_many_fails') subTitle = '连续失误达上限，口碑受损打烊';
+      else if (s.failReason === 'loss_limit') subTitle = '失误损失达到上限 ¥' + s.maxLoss + '，资金链断裂';
+      else subTitle = '未达本关经营目标（需 ≥' + s.targetServed + '单 且净赚 ≥¥' + s.minNetCoins + '）';
+    }
+    drawText(ctx, font, subTitle, cx, card.y + 96, 20, isFail ? '#c02020' : THEME.inkSoft, 'center', card.w - 40);
 
     // 账本明细区
     const ledgerX = card.x + 28;
-    const ledgerY = card.y + 140;
+    const ledgerY = card.y + 124;
     const ledgerW = card.w - 56;
     const rows = [
       { label: '本关营业收入', value: '+¥' + s.revenue, color: '#1f9d55' },
-      { label: '垃圾桶与糊锅损失', value: '-¥' + s.loss, color: s.loss > 0 ? '#d62828' : THEME.inkSoft },
+      { label: '失误损失（丢桶/糊锅/气走）', value: '-¥' + s.loss, color: s.loss > 0 ? '#d62828' : THEME.inkSoft },
       { label: '本关净赚金币（收入-损失）', value: (s.net >= 0 ? '+¥' : '-¥') + Math.abs(s.net), color: s.net >= 0 ? '#c97610' : '#d62828', bold: true },
-      { label: '完成单数 / 准确率', value: s.servedCount + ' 单  ·  ' + s.accuracy + '%', color: THEME.ink },
+      { label: '完成单数 / 准确率', value: s.servedCount + '/' + s.targetServed + ' 单  ·  ' + s.accuracy + '%', color: THEME.ink },
       { label: '失误明细（丢桶/糊锅/气走）', value: s.trashCount + ' / ' + s.burntCount + ' / ' + s.angryLeaves, color: THEME.inkSoft },
       { label: '当前钱包金币', value: '¥' + s.coins, color: '#c97610', bold: true },
       { label: '已拥有砂锅', value: s.potsUnlocked + ' / ' + MAX_POTS + ' 口', color: THEME.ink },
     ];
 
-    const rowH = 68;
+    const btnTop = b.settlement.retryLevelBtn.y;
+    const availForRowsAndCallout = btnTop - ledgerY - 16;
+    const needCallout = isFail || s.tutorialJustEnded;
+    const calloutH = needCallout ? 96 : 0;
+    const rowH = Math.min(64, Math.floor((availForRowsAndCallout - calloutH - (needCallout ? 14 : 0)) / rows.length));
+
     rows.forEach((row, idx) => {
       const ry = ledgerY + idx * rowH;
-      ctx.fillStyle = idx % 2 === 0 ? '#f7ecd9' : '#fffdf8';
-      roundRect(ctx, ledgerX, ry, ledgerW, rowH - 8, 12);
+      ctx.fillStyle = idx % 2 === 0 ? (isFail ? '#fceaea' : '#f7ecd9') : '#fffdf8';
+      roundRect(ctx, ledgerX, ry, ledgerW, rowH - 6, 12);
       ctx.fill();
-      drawText(ctx, font, row.label, ledgerX + 18, ry + (rowH - 8) / 2, row.bold ? 24 : 21, THEME.ink, 'left', ledgerW * 0.6);
-      drawText(ctx, font, row.value, ledgerX + ledgerW - 18, ry + (rowH - 8) / 2, row.bold ? 28 : 23, row.color, 'right');
+      drawText(ctx, font, row.label, ledgerX + 16, ry + (rowH - 6) / 2, row.bold ? 22 : 20, THEME.ink, 'left', ledgerW * 0.62);
+      drawText(ctx, font, row.value, ledgerX + ledgerW - 16, ry + (rowH - 6) / 2, row.bold ? 26 : 22, row.color, 'right');
     });
 
-    // 买锅按钮
+    const calloutY = ledgerY + rows.length * rowH + 10;
+
+    if (isFail) {
+      // 经营失败说明卡
+      ctx.fillStyle = '#fde2e2';
+      roundRect(ctx, ledgerX, calloutY, ledgerW, calloutH, 14);
+      ctx.fill();
+      ctx.strokeStyle = '#d62828';
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+      drawText(ctx, font, '经营失败！不可跳过，不可靠买锅绕过', cx, calloutY + 30, 21, '#b91c1c', 'center', ledgerW - 24);
+      drawText(
+        ctx,
+        font,
+        '重闯将把金币复位至本关开局 ¥' + s.shiftStartCoins + ' 并清空本关进度',
+        cx,
+        calloutY + 66,
+        18,
+        '#7f1d1d',
+        'center',
+        ledgerW - 24
+      );
+
+      // 唯一按钮：重闯本关
+      const rb = b.settlement.retryLevelBtn;
+      ctx.fillStyle = '#d62828';
+      roundRect(ctx, rb.x, rb.y, rb.w, rb.h, 18);
+      ctx.fill();
+      ctx.strokeStyle = '#ffd166';
+      ctx.lineWidth = 3.5;
+      ctx.stroke();
+      drawText(ctx, font, '重闯本关', rb.x + rb.w / 2, rb.y + rb.h * 0.38, 28, '#fff', 'center', rb.w - 20);
+      drawText(
+        ctx,
+        font,
+        '复位金币与第 ' + s.level + ' 关进度重新挑战',
+        rb.x + rb.w / 2,
+        rb.y + rb.h * 0.74,
+        18,
+        '#ffe8e8',
+        'center',
+        rb.w - 20
+      );
+      return;
+    }
+
+    if (s.tutorialJustEnded) {
+      // 教学关结束过渡说明卡
+      ctx.fillStyle = '#fff1d6';
+      roundRect(ctx, ledgerX, calloutY, ledgerW, calloutH, 14);
+      ctx.fill();
+      ctx.strokeStyle = '#d9531e';
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+      drawText(ctx, font, '教学关结束：我看不到提示了！', cx, calloutY + 30, 22, '#b91c1c', 'center', ledgerW - 24);
+      drawText(ctx, font, '后面没有提示了，靠你自己看订单', cx, calloutY + 66, 20, '#8f340c', 'center', ledgerW - 24);
+    }
+
+    // 买锅按钮（仅通关结算可用）
     const bp = b.settlement.buyPotBtn;
     const price = s.nextPotPrice;
     const canBuy = price !== null && s.coins >= price;
@@ -376,7 +493,7 @@ export function createScene() {
     drawText(ctx, font, buyTitle, bp.x + bp.w / 2, bp.y + bp.h * 0.38, 24, canBuy ? '#fff' : '#6f6458', 'center', bp.w - 16);
     drawText(ctx, font, buySub, bp.x + bp.w / 2, bp.y + bp.h * 0.72, 18, canBuy ? '#fff5da' : '#85796c', 'center', bp.w - 16);
 
-    // 下一关 / 重试按钮
+    // 下一关按钮
     const nb = b.settlement.nextLevelBtn;
     ctx.fillStyle = '#1f9d55';
     roundRect(ctx, nb.x, nb.y, nb.w, nb.h, 18);
@@ -384,8 +501,7 @@ export function createScene() {
     ctx.strokeStyle = '#a3f0c2';
     ctx.lineWidth = 3;
     ctx.stroke();
-    const nextLabel = s.endReason === 'too_many_fails' ? '重试第 ' + s.level + ' 关' : '进入第 ' + (s.level + 1) + ' 关';
-    drawText(ctx, font, nextLabel, nb.x + nb.w / 2, nb.y + nb.h / 2, 26, '#fff', 'center', nb.w - 16);
+    drawText(ctx, font, '进入第 ' + (s.level + 1) + ' 关', nb.x + nb.w / 2, nb.y + nb.h / 2, 26, '#fff', 'center', nb.w - 16);
   }
 
   return {
@@ -412,7 +528,7 @@ export function createScene() {
       const k = app.store.kitchen;
       const prevPhase = k.state.phase;
       k.tick(dt);
-      if (prevPhase !== 'settlement' && k.state.phase === 'settlement') {
+      if (prevPhase !== 'settlement' && k.state.phase === 'settlement' && !k.state.settlement?.failed) {
         app.store.saveProgress();
       }
       return true;
@@ -469,6 +585,7 @@ export function createScene() {
           selected: pot.id === st.selectedPotId,
           animTime,
           canBuy: !pot.unlocked && pot.id === st.potsUnlocked && canBuy,
+          isTutorial: st.isTutorial,
         });
       }
 
@@ -483,8 +600,19 @@ export function createScene() {
       ctx.lineWidth = 1.8;
       ctx.stroke();
 
+      const headerTitles = st.isTutorial
+        ? {
+            base: '① 必配底料（先加 · 教学已标待加）',
+            extra: '② 点单加菜（教学已标待加）',
+            finish: '③ 佐料与辣油（教学模式：忌口红叉禁加 · 提示目标勺数）',
+          }
+        : {
+            base: '① 必配底料（先加 · 无提示）',
+            extra: '② 点单加菜（无提示 · 请自看顾客订单）',
+            finish: '③ 佐料与辣油（正式关无提示 · 自看忌口与辣度）',
+          };
       for (const gh of b.groupHeaders) {
-        drawText(ctx, font, gh.title, gh.x + 12, gh.y + gh.h / 2, 16, gh.color, 'left', gh.w - 24);
+        drawText(ctx, font, headerTitles[gh.id] || gh.title, gh.x + 12, gh.y + gh.h / 2, 16, gh.color, 'left', gh.w - 24);
       }
 
       for (const ingRect of b.ingredients) {

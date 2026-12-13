@@ -175,17 +175,18 @@ export function detailLayout(box) {
 
   // 结算页按钮（全在 box 内，互不重叠，远大于 88×88）
   const cardW = Math.min(w - 24, 620);
-  const cardH = Math.min(h - 80, 920);
+  const cardH = Math.min(h - 60, 960);
   const cardX = x + (w - cardW) / 2;
   const cardY = y + (h - cardH) / 2;
   const setBtnH = Math.max(MIN_HIT + 12, 102);
   const setGap = 16;
   const setBtnW = (cardW - 48 - setGap) / 2;
-  const setBtnY = cardY + cardH - setBtnH - 28;
+  const setBtnY = cardY + cardH - setBtnH - 24;
   const settlement = {
     card: { x: cardX, y: cardY, w: cardW, h: cardH },
     buyPotBtn: { x: cardX + 24, y: setBtnY, w: setBtnW, h: setBtnH },
     nextLevelBtn: { x: cardX + 24 + setBtnW + setGap, y: setBtnY, w: setBtnW, h: setBtnH },
+    retryLevelBtn: { x: cardX + 24, y: setBtnY, w: cardW - 48, h: setBtnH },
   };
 
   return {
