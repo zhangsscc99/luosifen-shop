@@ -9,6 +9,7 @@ import { INGREDIENTS, createKitchen } from '../kitchen.js';
 
 const shotsDir = '/tmp/lsf-shots';
 const reviewDir = new URL('../docs/art-review-v3/', import.meta.url).pathname;
+const reviewV4Dir = new URL('../docs/art-review-v4/', import.meta.url).pathname;
 const mime = {
   html: 'text/html; charset=utf-8',
   js: 'text/javascript; charset=utf-8',
@@ -47,10 +48,19 @@ async function serveApp(t) {
 
 function observeLabels() {
   window.__labels = new Set();
+  window.__textDraws = [];
   const orig = CanvasRenderingContext2D.prototype.fillText;
-  CanvasRenderingContext2D.prototype.fillText = function (text, ...rest) {
-    window.__labels.add(String(text));
-    return orig.call(this, text, ...rest);
+  CanvasRenderingContext2D.prototype.fillText = function (text, x, y, maxW) {
+    const str = String(text);
+    window.__labels.add(str);
+    if (window.__textDraws.length < 4000) {
+      const m = this.getTransform();
+      const fontMatch = String(this.font).match(/(\d+(?:\.\d+)?)px/);
+      const rawSize = fontMatch ? parseFloat(fontMatch[1]) : 0;
+      const cssSize = rawSize * Math.abs(m.a) / (window.devicePixelRatio || 1);
+      window.__textDraws.push({ text: str, rawSize, cssSize, fillStyle: String(this.fillStyle) });
+    }
+    return orig.call(this, text, x, y, maxW);
   };
 }
 
@@ -146,12 +156,12 @@ test('dev-only 浏览器入口（Feed / 教学关 / 正式关 / 失败重闯）�
   const feedLabels = await getLabels();
   assert.ok(feedLabels.some((l) => l.includes('加柳州米粉')), 'Feed 单击后未推进步骤');
 
-  // 2. ?scene=detail 直达第 1 关教学关（DPR 1 与 DPR 2 双验收）
+  // 2. ?scene=detail 直达第 1 关教学关（DPR 1 与 DPR 2 双验收，BRIEF-v4 第 1 单为基础粉 + 不计时 + 聚光大字气泡）
   const dbL1 = detailLayout(FALLBACK_DETAIL, { ingredientIds: visibleIdsForLevel(1) });
   for (const dpr of [1, 2]) {
     await send('Emulation.setDeviceMetricsOverride', { width: 360, height: 780, deviceScaleFactor: dpr, mobile: true });
     await send('Page.navigate', { url: origin + '/?scene=detail' });
-    await waitFor(() => evaluate('window.__labels && window.__labels.has("加汤水") && window.__labels.has("辣椒油")'));
+    await waitFor(() => evaluate('window.__labels && window.__labels.has("加汤水") && window.__labels.has("酸笋")'));
     await new Promise((r) => setTimeout(r, 250));
 
     const stats = await evaluate('(' + measureCanvas + ')()');
@@ -160,37 +170,45 @@ test('dev-only 浏览器入口（Feed / 教学关 / 正式关 / 失败重闯）�
     assert.ok(stats.uniqueColors >= 20, `Detail DPR=${dpr} 视觉色彩过于单一: ${stats.uniqueColors}`);
 
     const labels = await getLabels();
-    for (const mustHave of ['第1关·教学', '加汤水', '加米粉', '垃圾桶', '酸笋', '木耳', '腐竹', '葱花', '辣椒油', '花生', '青菜', '买新砂锅', '禁加', '不要加·禁', '¥20', '¥25', '点这里']) {
-      assert.ok(labels.includes(mustHave), `教学关画面缺少关键元素: ${mustHave}`);
+    for (const mustHave of ['第1关·教学', '不计时', '不加辣', '加汤水', '加米粉', '垃圾桶', '酸笋', '花生', '青菜', '买新砂锅', '¥20', '¥25', '点这里加汤水']) {
+      assert.ok(labels.includes(mustHave), `教学关第1单画面缺少关键元素: ${mustHave}`);
     }
-    assert.ok(labels.some((l) => /^此单要 [12] 勺$/.test(l)), '第1关辣椒油按钮应提示 1-2 勺目标提示');
 
     const shot = await send('Page.captureScreenshot', { format: 'png' });
     writeFileSync(shotsDir + '/' + (dpr === 2 ? 'tutorial-level1.png' : 'detail-dpr1.png'), Buffer.from(shot.data, 'base64'));
     if (dpr === 2) {
       writeFileSync(reviewDir + '01-level1-tutorial.png', Buffer.from(shot.data, 'base64'));
     }
-
-    // DPR=2 下真实触控演示（不先点锅，直接走点料自动派锅）：加汤水 -> 加米粉 -> 点击教学关忌口禁用键，验证拦截不报废
-    if (dpr === 2) {
-      await tapRect(dbL1.actions.water);
-      await tapRect(dbL1.actions.noodles);
-      await new Promise((r) => setTimeout(r, 150));
-      const avoidId = findAvoidedIdFromLabels(labels);
-      assert.ok(avoidId, '未能识别首单忌口项');
-      const avoidRect = dbL1.ingredients.find((r) => r.id === avoidId);
-      assert.ok(avoidRect, '未找到第1关忌口配料碟: ' + avoidId);
-      await resetLabels();
-      await tapRect(avoidRect);
-      await new Promise((r) => setTimeout(r, 150));
-      const afterTapLabels = await getLabels();
-      assert.ok(afterTapLabels.some((l) => l.includes('按钮已禁用未加料')), '教学关点击忌口键未弹出禁用提示');
-      assert.ok(!afterTapLabels.includes('做错了·丢垃圾桶'), '教学关点击忌口键不应判废该锅');
-      const blockedShot = await send('Page.captureScreenshot', { format: 'png' });
-      writeFileSync(shotsDir + '/tutorial-blocked.png', Buffer.from(blockedShot.data, 'base64'));
-      writeFileSync(reviewDir + '02-level1-tutorial-step.png', Buffer.from(blockedShot.data, 'base64'));
-    }
   }
+
+  // 2b. 第 2 关教学关：保留红叉忌口警示与辣度目标提示，验证点击忌口禁用键被安全拦截不报废
+  const dbL2 = detailLayout(FALLBACK_DETAIL, { ingredientIds: visibleIdsForLevel(2) });
+  await send('Emulation.setDeviceMetricsOverride', { width: 360, height: 780, deviceScaleFactor: 2, mobile: true });
+  await send('Page.navigate', { url: origin + '/?scene=detail&level=2' });
+  await waitFor(() => evaluate('window.__labels && window.__labels.has("第2关·教学") && window.__labels.has("辣椒油")'));
+  await new Promise((r) => setTimeout(r, 220));
+  const l2Labels = await getLabels();
+  for (const mustHave of ['第2关·教学', '禁加', '不要加·禁']) {
+    assert.ok(l2Labels.includes(mustHave), `教学关第2关缺少忌口警示元素: ${mustHave}`);
+  }
+  assert.ok(l2Labels.some((l) => /^此单要 [12] 勺$/.test(l)), '教学关第2关辣椒油按钮应提示 1-2 勺目标提示');
+
+  await tapRect(dbL2.actions.water);
+  await tapRect(dbL2.actions.noodles);
+  await new Promise((r) => setTimeout(r, 150));
+  const avoidIdL2 = findAvoidedIdFromLabels(l2Labels);
+  assert.ok(avoidIdL2, '未能识别第2关首单忌口项');
+  const avoidRectL2 = dbL2.ingredients.find((r) => r.id === avoidIdL2);
+  assert.ok(avoidRectL2, '未找到第2关忌口配料碟: ' + avoidIdL2);
+  await resetLabels();
+  await tapRect(avoidRectL2);
+  await new Promise((r) => setTimeout(r, 150));
+  const afterTapLabels = await getLabels();
+  assert.ok(afterTapLabels.some((l) => l.includes('按钮已禁用未加料')), '教学关点击忌口键未弹出禁用提示');
+  assert.ok(!afterTapLabels.includes('做错了·丢垃圾桶'), '教学关点击忌口键不应判废该锅');
+  const blockedShot = await send('Page.captureScreenshot', { format: 'png' });
+  writeFileSync(shotsDir + '/tutorial-blocked.png', Buffer.from(blockedShot.data, 'base64'));
+  writeFileSync(reviewDir + '02-level1-tutorial-step.png', Buffer.from(blockedShot.data, 'base64'));
 
   // 3. ?scene=detail&level=3 正式关（无任何提示）视觉对比 + 误加忌口判错丢桶 + 连续3错经营失败与重闯复位
   const dbL3 = detailLayout(FALLBACK_DETAIL, { ingredientIds: visibleIdsForLevel(3) });
@@ -325,6 +343,10 @@ async function fullBenchFixture() {
     for (let i = 0; i < Math.round(seconds * 20); i++) scene.update(0.05);
   };
   advance(16);
+  // BRIEF-v4 将第 3 关来客间隔放宽至 25s，补齐 3 位在场顾客以完整渲染全景多锅多客构图
+  while (k.state.customers.length < 3) {
+    if (!k.spawnCustomer()) break;
+  }
   const layout = detailLayout(wideBox, { ingredientIds: ALL_ING.map((i) => i.id) });
   const rect = layout.pots[0];
   const { drawClaypot } = await import('/cookware.js');
@@ -423,26 +445,15 @@ test('390px 主厨台实测、静止/沸腾帧差、横排6锅翻页与全景构
   });
   t.diagnostic('外沿直径 CSS px ' + JSON.stringify(diameters));
 
-  // Chrome may switch rasterizers on repeated readbacks. Warm up before comparing.
-  await run(frameDelta);
-  const still = await run(frameDelta);
-  t.diagnostic('静止 200 ms ' + still);
-  assert.ok(still < 0.001, '静止帧差过大: ' + still);
-
-  const labels = await evaluate('[...window.__labels]');
-  const avoid = findAvoidedIdFromLabels(labels);
-  const spice = Number(labels.find(v => /^[12]勺辣$/.test(v))[0]);
-
   await tap(d.pause);
   assert.ok(await evaluate('window.__labels.has("已暂停 · 点右上角继续营业")'));
   assert.equal(await run(frameDelta), 0);
   await tap(d.pause);
 
-  // 自动派锅直煮一单（不先点锅）
+  // 自动派锅直煮第 1 单基础粉（加汤 -> 加粉 -> 酸笋 -> 开火 -> 沸腾 -> 出餐碗交付）
   await tap(d.actions.water);
   await tap(d.actions.noodles);
-  const items = ['suansun', 'muer', 'fuzhu', 'cong', ...Array(spice).fill('chili')];
-  for (const id of items) if (id !== avoid) await tap(d.ingredients.find(r => r.id === id));
+  await tap(d.ingredients.find((r) => r.id === 'suansun'));
   await tap(d.actions.cook);
   await delay(1400);
   await savePng(shotsDir, 'cooking');
@@ -457,10 +468,17 @@ test('390px 主厨台实测、静止/沸腾帧差、横排6锅翻页与全景构
   await tap(d.actions.bowl);
   assert.ok(await evaluate('[...window.__labels].some(v => v.includes("交付给") && v.includes("成功"))'));
 
-  // 竖屏 390px 下 6 口砂锅横向翻页验证（右翻到 4-6 号锅）
+  // 竖屏 390px 下正式关静止帧差 + 6 口砂锅横向翻页验证（右翻到 4-6 号锅）
   await send('Page.navigate', { url: origin + '/?scene=detail&level=3&pots=6' });
   await waitFor(() => evaluate('window.__labels?.has("第3关·正式") && window.__labels?.has("3 号锅")'));
-  await delay(220);
+  await delay(250);
+  await run(frameDelta);
+  // 预热 readback 后等两帧 rAF，确保 Chromium 切换软光栅后的首帧已落盘再测静止帧差
+  await evaluate('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))');
+  const still = await run(frameDelta);
+  t.diagnostic('正式关静止 200 ms ' + still);
+  assert.ok(still < 0.001, '正式关静止帧差过大: ' + still);
+
   const d6 = detailLayout(FALLBACK_DETAIL, { ingredientIds: visibleIdsForLevel(3) });
   assert.ok(d6.potNext, '竖屏 390px 下应有横向翻页右锅键');
   for (let i = 0; i < 3; i++) await tap(d6.potNext);
@@ -562,4 +580,205 @@ test('配料逐步解锁视觉与触控验收（第1关配料区、锁定碟买�
   assert.ok(afterUnlockLabels.some((l) => l.includes('已解锁「花生」') && l.includes('本关立即可点')), '应提示解锁成功并本关立即可点');
   await savePng(shotsDir, 'unlock-04-unlocked-active');
   await savePng(reviewDir, '05b-unlocked-active');
+});
+
+test('BRIEF-v4 视觉与交互总验收（聚光亮度≥1.6×、大字高对比气泡≥0.06W、120ms抖动≥3%且静止区<0.5%、第3单倒计时引入、4张评审截图）', { timeout: 60000 }, async (t) => {
+  const origin = await serveApp(t);
+  const send = await launchChrome(t);
+  mkdirSync(shotsDir, { recursive: true });
+  mkdirSync(reviewV4Dir, { recursive: true });
+  await send('Page.enable');
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: '(' + observeLabels + ')()' });
+
+  const evaluate = async (expr) => {
+    const { result, exceptionDetails } = await send('Runtime.evaluate', {
+      expression: expr,
+      awaitPromise: true,
+      returnByValue: true,
+    });
+    if (exceptionDetails) throw new Error(exceptionDetails.exception?.description || exceptionDetails.text);
+    return result.value;
+  };
+  const delay = (ms) => new Promise((r) => setTimeout(r, ms));
+  const saveV4 = async (name) => {
+    const img = await send('Page.captureScreenshot', { format: 'png' });
+    writeFileSync(reviewV4Dir + name + '.png', Buffer.from(img.data, 'base64'));
+  };
+
+  const cssW = 390;
+  const cssH = 844;
+  const dpr = 2;
+  const scale = cssH / 1560;
+  const dx = cssW / 2 - 360 * scale;
+
+  const toCanvasRect = (r) => ({
+    x: Math.max(0, Math.round((r.x * scale + dx) * dpr)),
+    y: Math.max(0, Math.round(r.y * scale * dpr)),
+    w: Math.max(1, Math.round(r.w * scale * dpr)),
+    h: Math.max(1, Math.round(r.h * scale * dpr)),
+  });
+
+  const tap = async (r) => {
+    const x = (r.x + r.w / 2) * scale + dx;
+    const y = (r.y + r.h / 2) * scale;
+    await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y, id: 1 }] });
+    await delay(40);
+    await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await delay(140);
+  };
+
+  // 采样聚光亮度（目标区 vs 其余全部区域）与 120ms 连续两帧差异（目标区 vs 静止区）
+  const measureSpotlightAndWiggle = async (targetDesignRect, stillDesignRect) => {
+    const tr = toCanvasRect(targetDesignRect);
+    const sr = toCanvasRect(stillDesignRect);
+    return evaluate(`(async () => {
+      const c = document.querySelector('canvas');
+      const ctx = c.getContext('2d');
+      const W = c.width, H = c.height;
+      const tr = ${JSON.stringify(tr)};
+      const sr = ${JSON.stringify(sr)};
+
+      const read = () => ctx.getImageData(0, 0, W, H).data;
+      // 预热一次读取，避免首帧光栅化切换
+      read();
+      await new Promise((r) => setTimeout(r, 40));
+      const a = read();
+      await new Promise((r) => setTimeout(r, 120));
+      const b = read();
+
+      let targetLumSum = 0, targetCount = 0;
+      let otherLumSum = 0, otherCount = 0;
+      let targetDiff = 0, stillDiff = 0, stillCount = 0;
+
+      for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+          const i = (y * W + x) * 4;
+          const lum = 0.2126 * a[i] + 0.7152 * a[i + 1] + 0.0722 * a[i + 2];
+          const inTarget = x >= tr.x && x < tr.x + tr.w && y >= tr.y && y < tr.y + tr.h;
+          const inStill = x >= sr.x && x < sr.x + sr.w && y >= sr.y && y < sr.y + sr.h;
+          const delta = Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]);
+          if (inTarget) {
+            targetLumSum += lum;
+            targetCount++;
+            if (delta > 24) targetDiff++;
+          } else {
+            otherLumSum += lum;
+            otherCount++;
+          }
+          if (inStill) {
+            stillCount++;
+            if (delta > 24) stillDiff++;
+          }
+        }
+      }
+      return {
+        targetAvgLum: targetLumSum / Math.max(1, targetCount),
+        otherAvgLum: otherLumSum / Math.max(1, otherCount),
+        lumRatio: (targetLumSum / Math.max(1, targetCount)) / Math.max(1, otherLumSum / Math.max(1, otherCount)),
+        targetDiffRatio: targetDiff / Math.max(1, targetCount),
+        stillDiffRatio: stillDiff / Math.max(1, stillCount),
+      };
+    })()`);
+  };
+
+  // 采样大字气泡文字的实绘字号（CSS px）与像素对比度
+  const measureBubbleDraw = async (expectedText) => {
+    return evaluate(`(() => {
+      const draws = (window.__textDraws || []).filter((d) => d.text === ${JSON.stringify(expectedText)});
+      const last = draws[draws.length - 1] || null;
+      return last;
+    })()`);
+  };
+
+  // 1. 打开 ?scene=detail（第 1 关第 1 单基础粉：仅 1 位顾客、不计时、聚光指向「加汤水」）
+  await send('Emulation.setDeviceMetricsOverride', { width: cssW, height: cssH, deviceScaleFactor: dpr, mobile: true });
+  await send('Page.navigate', { url: origin + '/?scene=detail' });
+  await waitFor(() => evaluate('window.__labels && window.__labels.has("点这里加汤水") && window.__labels.has("不计时")'));
+  await delay(260);
+
+  const l1Labels = await evaluate('[...window.__labels]');
+  assert.ok(l1Labels.includes('不计时'), '第 1 单 HUD 应显示灰色不计时状态');
+  assert.ok(!l1Labels.some((l) => /^\d+s$/.test(l)), '第 1 单不得显示倒计时秒数');
+  assert.ok(!l1Labels.includes('点餐中'), '教学关串行队列=1，不得出现多余占位顾客');
+  assert.ok(l1Labels.includes('不加辣'), '第 1 单基础粉应标明不加辣');
+
+  const d1 = detailLayout(FALLBACK_DETAIL, { ingredientIds: ['suansun', 'huasheng', 'qingcai'] });
+  const waterCheck = await measureSpotlightAndWiggle(d1.actions.water, { x: 420, y: 240, w: 240, h: 180 });
+  const waterBubble = await measureBubbleDraw('点这里加汤水');
+  t.diagnostic(`步骤1(加汤水) 聚光亮度比=${waterCheck.lumRatio.toFixed(2)}x (目标${waterCheck.targetAvgLum.toFixed(1)} vs 其余${waterCheck.otherAvgLum.toFixed(1)}), 目标120ms差=${(waterCheck.targetDiffRatio * 100).toFixed(1)}%, 静止区差=${(waterCheck.stillDiffRatio * 100).toFixed(2)}%, 气泡CSS字号=${waterBubble?.cssSize?.toFixed(1)}px`);
+  assert.ok(waterCheck.lumRatio >= 1.6, `加汤水聚光亮度比不足 1.6x: ${waterCheck.lumRatio.toFixed(2)}`);
+  assert.ok(waterCheck.targetDiffRatio >= 0.03, `加汤水目标区 120ms 抖动帧差不足 3%: ${(waterCheck.targetDiffRatio * 100).toFixed(2)}%`);
+  assert.ok(waterCheck.stillDiffRatio < 0.005, `静止区 120ms 帧差超过 0.5%: ${(waterCheck.stillDiffRatio * 100).toFixed(2)}%`);
+  assert.ok(waterBubble && waterBubble.cssSize >= cssW * 0.06, `气泡字号不足屏宽 6% (${cssW * 0.06}px): ${waterBubble?.cssSize}`);
+
+  // 截图 1：第 1 单基础粉（串行 1 位顾客 + 不计时 + 聚光指引加汤水）
+  await saveV4('01-order1-basic-bowl');
+
+  // 推进到第 1 单第 3 步（聚光指向「酸笋」配料碟 + 大字气泡「点「酸笋」加料」），再次测量聚光 + 气泡 + 抖动并拍图 2
+  await tap(d1.actions.water);
+  await tap(d1.actions.noodles);
+  await waitFor(() => evaluate('window.__labels && window.__labels.has("点「酸笋」加料")'));
+  await delay(180);
+
+  const suansunRect = d1.ingredients.find((r) => r.id === 'suansun');
+  const dishCheck = await measureSpotlightAndWiggle(suansunRect, { x: 480, y: 1340, w: 200, h: 160 });
+  const dishBubble = await measureBubbleDraw('点「酸笋」加料');
+  t.diagnostic(`步骤3(酸笋碟) 聚光亮度比=${dishCheck.lumRatio.toFixed(2)}x, 目标120ms差=${(dishCheck.targetDiffRatio * 100).toFixed(1)}%, 静止区差=${(dishCheck.stillDiffRatio * 100).toFixed(2)}%, 气泡CSS字号=${dishBubble?.cssSize?.toFixed(1)}px`);
+  assert.ok(dishCheck.lumRatio >= 1.6, `酸笋碟聚光亮度比不足 1.6x: ${dishCheck.lumRatio.toFixed(2)}`);
+  assert.ok(dishCheck.targetDiffRatio >= 0.03, `酸笋碟目标区 120ms 抖动帧差不足 3%: ${(dishCheck.targetDiffRatio * 100).toFixed(2)}%`);
+  assert.ok(dishCheck.stillDiffRatio < 0.005, `静止区 120ms 帧差超过 0.5%: ${(dishCheck.stillDiffRatio * 100).toFixed(2)}%`);
+  assert.ok(dishBubble && dishBubble.cssSize >= cssW * 0.06, `酸笋气泡字号不足屏宽 6%: ${dishBubble?.cssSize}`);
+
+  // 截图 2：聚光大字气泡引导（高亮配料碟 + 周围压暗 + 大字高对比气泡）
+  await saveV4('02-spotlight-bubble-guide');
+
+  // 2. 完成第 1 单 -> 自动解锁「木耳」 -> 完成第 2 单 -> 自动解锁「辣椒油」 -> 实景迎来第 3 单倒计时引入瞬间！
+  await tap(suansunRect);
+  await tap(d1.actions.cook);
+  await waitFor(() => evaluate('window.__labels && window.__labels.has("趁热交付")'), 9000);
+  await tap(d1.actions.bowl);
+
+  // 等待第 2 单到场（解锁木耳，仍不计时）
+  await evaluate('window.__labels.clear()');
+  await waitFor(() => evaluate('window.__labels && window.__labels.has("木耳") && window.__labels.has("点这里加汤水")'), 6000);
+  const o2Labels = await evaluate('[...window.__labels]');
+  assert.ok(o2Labels.includes('不计时'), '第 2 单应仍处于不计时状态');
+  assert.ok(!o2Labels.some((l) => /^\d+s$/.test(l)), '第 2 单不得提前显示倒计时');
+
+  const d2 = detailLayout(FALLBACK_DETAIL, { ingredientIds: ['suansun', 'muer', 'huasheng', 'qingcai'] });
+  await tap(d2.actions.water);
+  await tap(d2.actions.noodles);
+  await tap(d2.ingredients.find((r) => r.id === 'suansun'));
+  await tap(d2.ingredients.find((r) => r.id === 'muer'));
+  await tap(d2.actions.cook);
+  await waitFor(() => evaluate('window.__labels && window.__labels.has("趁热交付")'), 9000);
+  await tap(d2.actions.bowl);
+
+  // 等待第 3 单到场：倒计时正式激活 + 一次性明确提示 + 辣椒油解锁 + 1勺辣！
+  await evaluate('window.__labels.clear()');
+  await waitFor(
+    () => evaluate('window.__labels && [...window.__labels].some((l) => l.includes("从现在开始有倒计时了")) && window.__labels.has("辣椒油")'),
+    6000
+  );
+  await delay(180);
+  const o3Labels = await evaluate('[...window.__labels]');
+  assert.ok(o3Labels.some((l) => l.includes('从现在开始有倒计时了')), '第 3 单必须弹出一次性倒计时引入提示');
+  assert.ok(o3Labels.some((l) => /^\d+s$/.test(l)), '第 3 单 HUD 计时槽必须从不计时切换为激活倒计时');
+  assert.ok(!o3Labels.includes('不计时'), '第 3 单激活后不得再显示不计时');
+  assert.ok(o3Labels.includes('1勺辣'), '第 3 单订单应引入 1 勺辣');
+
+  // 截图 3：第 3 单引入倒计时瞬间（HUD 计时激活 + 顶部一次性提示条 + 1勺辣 + 辣椒油解锁）
+  await saveV4('03-order3-timer-intro');
+
+  // 3. 正式关（第 3 关）多人排队对照截图：导航至 ?scene=detail&level=3&pots=4&customers=3，呈现 3 位实单排队 + 全程倒计时 + 零提示
+  await send('Page.navigate', { url: origin + '/?scene=detail&level=3&pots=4&customers=3' });
+  await waitFor(() => evaluate('window.__labels && window.__labels.has("第3关·正式") && window.__labels.has("155s")'));
+  await delay(280);
+  const l3Labels = await evaluate('[...window.__labels]');
+  assert.ok(l3Labels.includes('第3关·正式'));
+  assert.ok(l3Labels.some((l) => /^\d+s$/.test(l)), '正式关全程激活倒计时');
+  assert.ok(!l3Labels.includes('点这里加汤水'), '正式关不得出现教学引导气泡');
+
+  // 截图 4：正式关多人排队对照
+  await saveV4('04-formal-multi-queue');
 });

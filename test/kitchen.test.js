@@ -19,8 +19,15 @@ import {
   BASE_PRICE,
   getLevelConfig,
   getLevelNewLockables,
+  estimateSingleOrderSeconds,
   estimateOptimalPathSeconds,
+  DEFAULT_LEVELS,
+  TUTORIAL_ORDER_SEQUENCE,
+  TUTORIAL_TIMER_INTRO_KEY,
 } from '../kitchen.js';
+import { readFileSync } from 'node:fs';
+import { GUIDE_BUBBLE_STYLE, contrastRatio, computeGuideBubble, getGuideWiggleTransform } from '../shop.js';
+import { detailLayout, FALLBACK_DETAIL } from '../layout.js';
 
 const ALL_INGREDIENT_IDS = INGREDIENTS.map((i) => i.id);
 
@@ -500,11 +507,12 @@ test('经营失败（连续失误/损失超上限/未达标）出现重闯本关
 });
 
 test('顾客随机出现与排队上限、耐心耗尽离店、状态复位不死锁', () => {
-  const k = createKitchen({ rng: makeRng(40) });
+  // 正式关（第3关）支持多客排队上限 MAX_QUEUE=3 与完整耐心倒计时离店（教学关按 BRIEF-v4 为 queueCap=1 串行）
+  const k = createKitchen({ rng: makeRng(40), initialLevel: 3 });
   assert.equal(k.state.customers.length, 1);
 
   // 推进时间让顾客排队到上限，确认超过 MAX_QUEUE 不再来客
-  for (let i = 0; i < 120; i++) k.tick(0.2);
+  for (let i = 0; i < 360; i++) k.tick(0.2);
   assert.ok(k.state.customers.length <= MAX_QUEUE);
 
   // 直接塞满队列后尝试 spawnCustomer 返回 null
@@ -525,17 +533,17 @@ test('关卡结算对账（收入-损失=净赚，与逐单累加一致）、结
   const k = createKitchen({ rng: makeRng(50), unlockedIngredients: ALL_INGREDIENT_IDS });
   k.state.customers = [];
 
-  // 做成 2 单 + 加错菜丢桶 1 次
+  // 做成 2 单（串行接单，兼容教学关 queueCap=1）+ 加错菜丢桶 1 次
   const o1 = makeFixedOrder({ spice: 1, avoid: ['cong'], extras: ['zhujiao'], reward: 34 });
   const o2 = makeFixedOrder({ spice: 3, avoid: ['xiangcai'], extras: ['luosirou', 'yazhang'], reward: 44 });
   const c1 = k.spawnCustomer(o1);
-  const c2 = k.spawnCustomer(o2);
 
   k.selectCustomer(c1.id);
   cookOrderToBoiling(k, 0, o1);
   const s1 = k.servePot(0, c1.id);
   assert.equal(s1.ok, true);
 
+  const c2 = k.spawnCustomer(o2);
   k.selectCustomer(c2.id);
   cookOrderToBoiling(k, 1, o2);
   const s2 = k.servePot(1, c2.id);
@@ -697,7 +705,8 @@ test('配料解锁：金币不足拦截、解锁扣钱且本关立即可用、�
   assert.equal(kReal.state.pots[0].added.includes('qingcai'), true, '解锁后本关应立即可加料');
   assert.equal(kReal.servePot(0, cVeg.id).ok, true);
 
-  // 通关进入下一关后永久保留解锁状态，且云存档可恢复
+  // 通关进入下一关后永久保留解锁状态，且云存档可恢复（等待第 3 单到场激活倒计时后打烊）
+  for (let i = 0; i < 10 && !kReal.state.timerVisible; i++) kReal.tick(0.1);
   kReal.state.timeLeft = 0.05;
   kReal.tick(0.2);
   assert.equal(kReal.state.phase, 'settlement');
@@ -762,10 +771,11 @@ test('订单生成器 200 单随机抽样零违规（绝不点出未解锁配料
         assert.equal(o.garnishRequired.includes(av), false);
       }
 
-      // 断言难度曲线约束
+      // 断言难度曲线约束（第 1 关教学前两单允许 0 勺不辣，第 2 关起 ≥ 1 勺）
       assert.ok(o.avoid.length <= sc.maxAvoid, `${sc.name} 忌口数超限: ${o.avoid.length} > ${sc.maxAvoid}`);
       assert.ok(o.extras.length <= sc.maxExtras, `${sc.name} 加菜数超限: ${o.extras.length} > ${sc.maxExtras}`);
-      assert.ok(o.spice >= 1 && o.spice <= sc.maxSpice, `${sc.name} 辣度越界: ${o.spice} not in [1, ${sc.maxSpice}]`);
+      const minAllowedSpice = sc.level === 1 ? 0 : 1;
+      assert.ok(o.spice >= minAllowedSpice && o.spice <= sc.maxSpice, `${sc.name} 辣度越界: ${o.spice} not in [${minAllowedSpice}, ${sc.maxSpice}]`);
     }
 
     assert.equal(violations, 0, `${sc.name} 200 单随机抽样出现未解锁配料违规: ${violations}`);
@@ -860,15 +870,16 @@ test('BRIEF-v3 第 1 关可加配料 ≤5、前 3 关每关新增可解锁项 �
   }
 });
 
-test('BRIEF-v3 第 1 关教学关：时限 ≥2×最优路径（最优路径 ≤ 时限×60%）、单 2-3 单、分步引导、无失败惩罚', () => {
+test('BRIEF-v3 第 1 关教学关：时限 ≥2×最优路径（最优路径 ≤ 时限×60%）、目标 2 单（5单串行教学）、分步引导、无失败惩罚', () => {
   const cfg1 = getLevelConfig(1);
   const optimalSec = estimateOptimalPathSeconds(cfg1, INITIAL_UNLOCKED_INGREDIENTS);
   assert.ok(optimalSec <= cfg1.duration * 0.6,
     `第 1 关最优路径 ${optimalSec}s 必须 ≤ 时限×60% (${cfg1.duration * 0.6}s)`);
   assert.ok(cfg1.duration >= optimalSec * 2,
     `第 1 关时限 ${cfg1.duration}s 必须 ≥ 2×最优路径 (${optimalSec * 2}s)`);
-  assert.ok(cfg1.autoOrderCap >= 2 && cfg1.autoOrderCap <= 3,
-    `第 1 关教学单数应为 2-3 单，实际: ${cfg1.autoOrderCap}`);
+  assert.ok(cfg1.targetServed >= 2 && cfg1.targetServed <= 3,
+    `第 1 关目标单数应为 2-3 单，实际: ${cfg1.targetServed}`);
+  assert.equal(cfg1.autoOrderCap, 5, 'BRIEF-v4 串行教学序列应包含 5 单');
   assert.equal(cfg1.noFailPenalty, true, '第 1 关必须无失败惩罚');
 
   // 1. 验证第 1 关分步引导完整走通：加汤 → 加粉 → 按序配料 → 辣油 → 开火 → 沸腾 → 出餐
@@ -910,15 +921,16 @@ test('BRIEF-v3 第 1 关教学关：时限 ≥2×最优路径（最优路径 ≤
   assert.equal(k.startCook().ok, true);
 
   assert.equal(k.getTutorialGuide().step, 'wait_boil');
-  for (let i = 0; i < 25; i++) k.tick(0.2);
+  for (let i = 0; i < 30; i++) k.tick(0.2);
   assert.equal(k.state.pots[0].stage, 'boiling');
 
   assert.equal(k.getTutorialGuide().step, 'serve');
   assert.equal(k.getTutorialGuide().targetId, 'bowl');
   assert.equal(k.servePot().ok, true);
 
-  // 2. 验证第 1 关无失败惩罚：即使 0 出餐时间耗尽或多次失误也不会判经营失败
+  // 2. 验证第 1 关无失败惩罚：即使进入计时阶段后时间耗尽 0 单或多次失误也不会判经营失败
   const kNoFail = createKitchen({ rng: makeRng(503), initialLevel: 1 });
+  kNoFail.state.timerVisible = true;
   kNoFail.state.timeLeft = 0.05;
   kNoFail.tick(0.2);
   assert.equal(kNoFail.state.phase, 'settlement');
@@ -927,7 +939,8 @@ test('BRIEF-v3 第 1 关教学关：时限 ≥2×最优路径（最优路径 ≤
 });
 
 test('BRIEF-v3 点料自动派锅：连点汤水派两锅、米粉落唯一待粉锅、无匹配拦截、先点锅兜底与忌口校验', () => {
-  const k = createKitchen({ rng: makeRng(601), unlockedIngredients: ALL_INGREDIENT_IDS });
+  // 正式关多客场景测试双锅自动派锅
+  const k = createKitchen({ rng: makeRng(601), initialLevel: 3, unlockedIngredients: ALL_INGREDIENT_IDS });
   k.state.customers = [];
   const o1 = makeFixedOrder({ spice: 1, avoid: ['cong'], extras: ['qingcai'] });
   const o2 = makeFixedOrder({ spice: 2, avoid: ['xiangcai'], extras: ['ludan'] });
@@ -1104,4 +1117,255 @@ test('BRIEF-v3 点料自动派锅随机压力测试：500 次零错配', () => {
 
   assert.equal(handled, 500, '必须完成 500 次自动派锅随机压测');
   assert.equal(mismatches, 0, '500 次随机自动派锅出现错配: ' + mismatches);
+});
+
+test('BRIEF-v4 放慢节奏延长时间：全关宽裕度（≤0.5/教学≤0.35）、耐心≥3×、来客间隔≥1.6×、时限≥150s/≥120s且单调递增难度', () => {
+  const v3Durations = { 1: 90, 2: 80, 3: 80, 4: 85, 5: 85 };
+  const jsonLevels = JSON.parse(readFileSync(new URL('../detail/assets/levels.json', import.meta.url), 'utf8')).levels;
+  assert.equal(jsonLevels.length, DEFAULT_LEVELS.length, 'levels.json 关卡数应与 DEFAULT_LEVELS 一致');
+
+  let prevCfg = null;
+  for (let lvl = 1; lvl <= 6; lvl++) {
+    const cfg = getLevelConfig(lvl);
+    if (lvl <= jsonLevels.length) {
+      assert.equal(jsonLevels[lvl - 1].duration, cfg.duration, `第 ${lvl} 关 levels.json 时限与 DEFAULT_LEVELS 不一致`);
+      assert.equal(jsonLevels[lvl - 1].patience, cfg.patience, `第 ${lvl} 关 levels.json 耐心不一致`);
+      assert.equal(jsonLevels[lvl - 1].spawnInterval, cfg.spawnInterval, `第 ${lvl} 关 levels.json 来客间隔不一致`);
+      assert.equal(jsonLevels[lvl - 1].targetServed, cfg.targetServed, `第 ${lvl} 关 levels.json 目标单数不一致`);
+    }
+
+    // 1. 第 1 关时限 ≥ 150s 且目标 2 单；正式关时限 ≥ 旧值×1.6 且 ≥ 120s
+    if (lvl === 1) {
+      assert.ok(cfg.duration >= 150, `第 1 关时限 ${cfg.duration}s 必须 ≥ 150s`);
+      assert.equal(cfg.targetServed, 2, `第 1 关目标单数必须为 2，实际: ${cfg.targetServed}`);
+    } else {
+      assert.ok(cfg.duration >= 120, `第 ${lvl} 关时限 ${cfg.duration}s 必须 ≥ 120s`);
+      if (v3Durations[lvl]) {
+        assert.ok(
+          cfg.duration >= v3Durations[lvl] * 1.6,
+          `第 ${lvl} 关时限 ${cfg.duration}s 必须 ≥ 旧值×1.6 (${v3Durations[lvl] * 1.6}s)`
+        );
+      }
+    }
+
+    // 2. 同时按「开局 5 料」与「截至本关全解锁最复杂配方」双重校验宽裕度
+    const levelUnlockedIds = INGREDIENTS.filter((i) => (i.unlockLevel || 1) <= lvl).map((i) => i.id);
+    for (const unlockedIds of [INITIAL_UNLOCKED_INGREDIENTS, levelUnlockedIds]) {
+      const singleSec = estimateSingleOrderSeconds(cfg, unlockedIds);
+      const totalOptimal = singleSec * cfg.targetServed;
+      const maxRatio = cfg.tutorial ? 0.35 : 0.50;
+      assert.ok(
+        totalOptimal <= cfg.duration * maxRatio + 1e-6,
+        `第 ${lvl} 关 最优路径×目标单数 (${totalOptimal.toFixed(2)}s) 超过 时限×${maxRatio} (${(cfg.duration * maxRatio).toFixed(2)}s)`
+      );
+      assert.ok(
+        cfg.patience >= singleSec * 3.0 - 1e-6,
+        `第 ${lvl} 关 顾客耐心 (${cfg.patience}s) 必须 ≥ 单份最优耗时×3.0 (${(singleSec * 3.0).toFixed(2)}s)`
+      );
+      assert.ok(
+        cfg.spawnInterval >= singleSec * 1.6 - 1e-6,
+        `第 ${lvl} 关 来客间隔 (${cfg.spawnInterval}s) 必须 ≥ 单份最优耗时×1.6 (${(singleSec * 1.6).toFixed(2)}s)`
+      );
+    }
+
+    // 3. 难度仍单调递增：时限/耐心/来客间隔不得放宽回升，目标单数不得下降
+    if (prevCfg) {
+      assert.ok(cfg.duration <= prevCfg.duration, `第 ${lvl} 关时限 ${cfg.duration} 不得大于上一关 ${prevCfg.duration}`);
+      assert.ok(cfg.patience <= prevCfg.patience, `第 ${lvl} 关耐心 ${cfg.patience} 不得回升高于上一关 ${prevCfg.patience}`);
+      assert.ok(cfg.spawnInterval <= prevCfg.spawnInterval, `第 ${lvl} 关来客间隔 ${cfg.spawnInterval} 不得变大于上一关 ${prevCfg.spawnInterval}`);
+      assert.ok(cfg.targetServed >= prevCfg.targetServed, `第 ${lvl} 关目标单数 ${cfg.targetServed} 不得低于上一关 ${prevCfg.targetServed}`);
+    }
+    prevCfg = cfg;
+  }
+});
+
+test('BRIEF-v4 串行教学关：queueCap=1 300步任意时刻≤1客、5单渐进配方、每单解锁1味新配料、无失败重闯', () => {
+  const k = createKitchen({ rng: makeRng(4001), initialLevel: 1 });
+  assert.equal(k.state.queueCap, 1, '教学关排队上限 queueCap 必须为 1');
+
+  // 1. 随机跑 300 步断言任意时刻在场顾客 ≤ 1
+  for (let step = 0; step < 300; step++) {
+    k.tick(0.2);
+    assert.ok(k.state.customers.length <= 1, `第 ${step} 步在场顾客超过 1 位: ${k.state.customers.length}`);
+    if (step % 15 === 0) {
+      // 尝试强制再来客也必须被 queueCap=1 拦截
+      assert.equal(k.spawnCustomer(), null, '已有 1 位顾客时不得再生成第 2 位顾客');
+    }
+  }
+
+  // 2. 完整跑通第 1~5 单串行教学序列，断言每单只新增一种复杂度 + 每完成 1 单解锁 1 味新配料
+  const kSeq = createKitchen({ rng: makeRng(4002), initialLevel: 1 });
+  assert.equal(kSeq.state.tutorialUnlockedHistory.length, 0);
+
+  const observedOrders = [];
+  for (let idx = 0; idx < 5; idx++) {
+    // 推进至本单顾客到场
+    for (let t = 0; t < 20 && kSeq.state.customers.length === 0; t++) kSeq.tick(0.1);
+    assert.equal(kSeq.state.customers.length, 1, `第 ${idx + 1} 单应仅有 1 位顾客`);
+    const cust = kSeq.state.customers[0];
+    const o = cust.order;
+    observedOrders.push(o);
+
+    const prevUnlockedCount = kSeq.state.tutorialUnlockedHistory.length;
+    const prevActiveCount = kSeq.getTutorialUnlockedIngredients().length;
+
+    // 所有当前订单配料必须已在教学台面上可用
+    const activeSet = new Set(kSeq.getTutorialUnlockedIngredients());
+    for (const id of [...o.baseRequired, ...o.extras, ...o.garnishRequired, ...o.avoid]) {
+      assert.ok(activeSet.has(id), `第 ${idx + 1} 单引用了尚未在教学解锁的配料: ${id}`);
+    }
+    if (o.spice > 0) {
+      assert.ok(activeSet.has('chili'), `第 ${idx + 1} 单需要辣油但尚未解锁 chili`);
+    }
+
+    cookOrderToBoiling(kSeq, 0, o);
+    const served = kSeq.servePot(0, cust.id);
+    assert.equal(served.ok, true, `第 ${idx + 1} 单交付失败`);
+    assert.ok(served.tutorialUnlocked, `第 ${idx + 1} 单完成后必须解锁 1 味新配料`);
+    assert.equal(kSeq.state.tutorialUnlockedHistory.length, prevUnlockedCount + 1, `第 ${idx + 1} 单解锁数必须恰好 +1`);
+    assert.equal(kSeq.state.tutorialUnlockedHistory.length, kSeq.state.servedCount, '累计解锁数必须等于已完成单数');
+    assert.ok(kSeq.state.tutorialUnlockedHistory.length <= INGREDIENTS.length);
+    assert.equal(kSeq.getTutorialUnlockedIngredients().length, prevActiveCount + 1);
+  }
+
+  // 逐单核对 5 单复杂度单调递增序列
+  const ingCount = (o) => o.baseRequired.length + o.garnishRequired.length;
+  // 第 1 单：最基础一碗粉（1 味底料、无辣、无忌口、无加菜）
+  assert.equal(ingCount(observedOrders[0]), 1);
+  assert.equal(observedOrders[0].spice, 0);
+  assert.deepEqual(observedOrders[0].avoid, []);
+  assert.deepEqual(observedOrders[0].extras, []);
+  // 第 2 单：+1 味配料（2 味底料、无辣、无忌口、无加菜）
+  assert.equal(ingCount(observedOrders[1]), 2);
+  assert.equal(observedOrders[1].spice, 0);
+  assert.deepEqual(observedOrders[1].avoid, []);
+  assert.deepEqual(observedOrders[1].extras, []);
+  // 第 3 单：+辣度 1 勺（无忌口、无加菜）
+  assert.equal(ingCount(observedOrders[2]), 2);
+  assert.equal(observedOrders[2].spice, 1);
+  assert.deepEqual(observedOrders[2].avoid, []);
+  assert.deepEqual(observedOrders[2].extras, []);
+  // 第 4 单：+1 个忌口（无加菜）
+  assert.equal(observedOrders[3].spice, 1);
+  assert.equal(observedOrders[3].avoid.length, 1);
+  assert.deepEqual(observedOrders[3].extras, []);
+  // 第 5 单：+1 个加菜
+  assert.equal(observedOrders[4].spice, 1);
+  assert.equal(observedOrders[4].avoid.length, 1);
+  assert.equal(observedOrders[4].extras.length, 1);
+
+  // 5 单全部出完后顺利进入通关结算（无失败）
+  kSeq.tick(0.1);
+  assert.equal(kSeq.state.phase, 'settlement');
+  assert.equal(kSeq.state.settlement.failed, false);
+  assert.equal(kSeq.state.settlement.passed, true);
+
+  // 3. 教学关多次做错（连续丢垃圾桶 4 次 + 损失超限）也不触发失败重闯
+  const kMistake = createKitchen({ rng: makeRng(4003), initialLevel: 1 });
+  for (let i = 0; i < 4; i++) {
+    kMistake.addWater(0);
+    kMistake.trashPot(0);
+  }
+  assert.equal(kMistake.state.phase, 'playing', '教学关连续失误也不得触发失败重闯');
+  kMistake.finishLevel('time_up');
+  assert.equal(kMistake.state.settlement.failed, false);
+  assert.equal(kMistake.state.settlement.canRetry, false);
+});
+
+test('BRIEF-v4 倒计时渐进引入：第1、2单隐藏不计时且300步无超时；第3单激活、时限≥单份×3、一次性提示只触发一次', () => {
+  const k = createKitchen({ rng: makeRng(4010), initialLevel: 1 });
+  const cfg1 = getLevelConfig(1);
+  const singleSec = estimateSingleOrderSeconds(cfg1, INITIAL_UNLOCKED_INGREDIENTS);
+
+  // 第 1 单：timerVisible === false，跑 300 步无任何超时事件且时间不扣、耐心不扣
+  assert.equal(k.state.timerVisible, false);
+  assert.equal(k.state.timerIntroShownCount, 0);
+  const c1 = k.state.customers[0];
+  const initTime = k.state.timeLeft;
+  for (let step = 0; step < 300; step++) {
+    k.tick(0.25);
+    assert.equal(k.state.phase, 'playing');
+    assert.equal(k.state.timeoutEvents.length, 0);
+  }
+  assert.equal(k.state.timeLeft, initTime, '第 1 单不计时时关卡倒计时不得减少');
+  assert.equal(c1.patience, c1.maxPatience, '第 1 单不计时时顾客耐心不得减少');
+
+  // 完成第 1 单 -> 迎来第 2 单：仍 timerVisible === false，再跑 300 步仍无超时
+  cookOrderToBoiling(k, 0, c1.order);
+  assert.equal(k.servePot(0, c1.id).ok, true);
+  for (let t = 0; t < 20 && k.state.customers.length === 0; t++) k.tick(0.1);
+  assert.equal(k.state.customers.length, 1);
+  assert.equal(k.state.timerVisible, false, '第 2 单必须仍隐藏倒计时');
+  assert.equal(k.state.timerIntroShownCount, 0);
+  const c2 = k.state.customers[0];
+  for (let step = 0; step < 300; step++) {
+    k.tick(0.25);
+    assert.equal(k.state.phase, 'playing');
+    assert.equal(k.state.timeoutEvents.length, 0);
+  }
+  assert.equal(k.state.timeLeft, initTime, '第 2 单不计时时关卡倒计时不得减少');
+  assert.equal(c2.patience, c2.maxPatience, '第 2 单不计时时顾客耐心不得减少');
+
+  // 完成第 2 单 -> 迎来第 3 单：引入倒计时 + 一次性提示 + 首单计时时限 ≥ 单份×3
+  cookOrderToBoiling(k, 0, c2.order);
+  assert.equal(k.servePot(0, c2.id).ok, true);
+  for (let t = 0; t < 20 && k.state.customers.length === 0; t++) k.tick(0.1);
+  assert.equal(k.state.customers.length, 1);
+  assert.equal(k.state.timerVisible, true, '第 3 单起必须开启并显示倒计时');
+  assert.equal(k.state.timerIntroKey, TUTORIAL_TIMER_INTRO_KEY, '第 3 单必须设置一次性倒计时引导文案键');
+  assert.ok(k.state.timerIntroText.includes('倒计时'), '第 3 单必须包含明确倒计时提示文案');
+  assert.equal(k.state.timerIntroShownCount, 1, '一次性倒计时引导文案应恰好触发 1 次');
+  assert.ok(
+    k.state.firstTimedOrderLimit >= singleSec * 3.0,
+    `第 3 单计时时限 ${k.state.firstTimedOrderLimit}s 必须 ≥ 单份最优耗时×3 (${(singleSec * 3).toFixed(2)}s)`
+  );
+
+  // 第 3 单计时真实生效（时间与耐心开始正常递减）
+  const c3 = k.state.customers[0];
+  k.tick(0.2);
+  assert.ok(k.state.timeLeft < initTime, '第 3 单激活后关卡倒计时应开始递减');
+  assert.ok(c3.patience < c3.maxPatience, '第 3 单激活后顾客耐心应开始递减');
+
+  // 完成第 3 单 -> 迎来第 4 单：倒计时保持开启，一次性引导文案绝不再重复触发
+  cookOrderToBoiling(k, 0, c3.order);
+  assert.equal(k.servePot(0, c3.id).ok, true);
+  for (let t = 0; t < 20 && k.state.customers.length === 0; t++) k.tick(0.1);
+  assert.equal(k.state.timerVisible, true);
+  assert.equal(k.state.timerIntroShownCount, 1, '一次性倒计时引导文案在第 4 单不得重复触发');
+});
+
+test('BRIEF-v4 教学引导绘制参数：气泡字号≥屏宽×0.06、对比度≥4.5:1、任意120ms抖动位移持续可见', () => {
+  const layout = detailLayout(FALLBACK_DETAIL, { ingredientIds: ['suansun', 'muer', 'chili', 'huasheng', 'qingcai'] });
+  const sampleGuides = [
+    { step: 'water', targetRect: layout.actions.water, bubbleText: '点这里加汤水' },
+    { step: 'noodles', targetRect: layout.actions.noodles, bubbleText: '点这里加米粉' },
+    { step: 'base', targetRect: layout.ingredients[0], bubbleText: '点「酸笋」加料' },
+    { step: 'cook', targetRect: layout.actions.cook, bubbleText: '点这里开火煮' },
+    { step: 'wait_boil', targetRect: layout.pots[0], bubbleText: '猛火煮沸中稍等' },
+    { step: 'serve', targetRect: layout.actions.bowl, bubbleText: '煮沸啦！点出餐碗' },
+  ];
+
+  // 1. 对比度断言 ≥ 4.5:1
+  const ratio = contrastRatio(GUIDE_BUBBLE_STYLE.textColor, GUIDE_BUBBLE_STYLE.bgColor);
+  assert.ok(ratio >= 4.5, `气泡文字与底色对比度 ${ratio}:1 必须 ≥ 4.5:1`);
+
+  // 2. 每一步引导气泡字号 ≥ 屏宽 × 0.06（设计 720 宽、390 CSS 宽、360 CSS 宽三端均达标）
+  const scale390 = 844 / 1560;
+  const scale360 = 780 / 1560;
+  for (const g of sampleGuides) {
+    const bubble = computeGuideBubble(g, g.targetRect, layout.box, 720);
+    assert.ok(bubble.fontSize >= 720 * 0.06, `${g.step} 气泡设计字号 ${bubble.fontSize} < 43.2`);
+    assert.ok(bubble.fontSize * scale390 >= 390 * 0.06, `${g.step} 390px 屏下气泡字号 ${(bubble.fontSize * scale390).toFixed(1)} < 23.4`);
+    assert.ok(bubble.fontSize * scale360 >= 360 * 0.06, `${g.step} 360px 屏下气泡字号 ${(bubble.fontSize * scale360).toFixed(1)} < 21.6`);
+    assert.ok(bubble.contrast >= 4.5, `${g.step} 气泡对比度不足: ${bubble.contrast}`);
+  }
+
+  // 3. 连续 50 个随机/均匀相位，间隔 120ms 目标抖动/脉动位移始终显著（不掉到 0）
+  for (let i = 0; i < 50; i++) {
+    const t0 = i * 0.037;
+    const a = getGuideWiggleTransform(t0);
+    const b = getGuideWiggleTransform(t0 + 0.12);
+    const dist = Math.hypot(b.tx - a.tx, b.ty - a.ty);
+    assert.ok(dist >= 4.0, `相位 t=${t0.toFixed(3)} 间隔 120ms 抖动位移过小: ${dist.toFixed(2)}`);
+  }
 });

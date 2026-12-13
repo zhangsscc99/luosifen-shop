@@ -18,7 +18,7 @@ import {
   lettering,
 } from '../renderer.js';
 import { drawClaypot, vessel } from '../cookware.js';
-import { storefront, worktop, hud, rail, potPager } from '../shop.js';
+import { storefront, worktop, hud, rail, potPager, dish, drawTutorialSpotlight, drawTimerIntroBanner } from '../shop.js';
 import { queue } from '../patrons.js';
 
 let loadedLevels = null;
@@ -622,6 +622,39 @@ export function createScene() {
         ctx.globalAlpha = Math.max(0, 1 - pop.t / 1.1);
         lettering(ctx, font, pop.text, px, py - pop.t * 35, 25, '#fff6ab', '#822716', maxW);
         ctx.restore();
+      }
+
+      // 第 1 关教学聚光引导（聚光高亮目标 + 压暗周围 + 大字高对比气泡 + 持续轻微抖动）
+      if (guide) {
+        let targetRect = null;
+        let drawTargetFn = null;
+        if (guide.targetType === 'action' && b.actions[guide.targetId]) {
+          targetRect = b.actions[guide.targetId];
+          drawTargetFn = () => vessel(ctx, font, targetRect, curPot, st.isTutorial, true, animTime);
+        } else if (guide.targetType === 'ingredient') {
+          targetRect = b.ingredients.find((item) => item.id === guide.targetId) || null;
+          if (targetRect) {
+            drawTargetFn = () => dish(ctx, font, targetRect, k.getIngredientStatus(targetRect.id), true, animTime);
+          }
+        } else if (guide.targetType === 'pot') {
+          targetRect = b.pots.find((item) => item.id === guide.targetId) || null;
+          if (targetRect) {
+            drawTargetFn = () => drawClaypot(ctx, font, targetRect, st.pots[targetRect.id], {
+              selected: targetRect.id === st.selectedPotId,
+              animTime,
+              next: targetRect.id === st.potsUnlocked,
+              canBuy: targetRect.id === st.potsUnlocked && st.coins >= price,
+              guideHighlight: true,
+            });
+          }
+        }
+        if (targetRect && drawTargetFn) {
+          drawTutorialSpotlight(ctx, font, b, guide, targetRect, drawTargetFn, animTime, st);
+        } else if (st.timerIntroBannerTimer > 0) {
+          drawTimerIntroBanner(ctx, font, b, st);
+        }
+      } else if (st.timerIntroBannerTimer > 0) {
+        drawTimerIntroBanner(ctx, font, b, st);
       }
     },
   };

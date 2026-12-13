@@ -211,8 +211,11 @@ function switchScene(name) {
     scheduleFrame();
     return;
   }
-  switching = loadDetailModule()
-    .then(async (mod) => {
+  switching = Promise.all([
+    loadFont().catch((err) => console.warn('[font] 中文字体加载失败', err)),
+    loadDetailModule(),
+  ])
+    .then(async ([, mod]) => {
       if (mod.prepareScene) await mod.prepareScene();
       return mod.createScene;
     })
@@ -301,18 +304,23 @@ function frame(now) {
   if (animating && frameId === null) frameId = requestAnimationFrame(frame);
 }
 
-async function loadFont() {
-  const path = 'fonts/NotoSansSC-Subset.ttf';
-  let family = dy.loadFont?.(path);
-  if (!family && typeof FontFace === 'function' && document.fonts) {
-    const face = await new FontFace('GameFont', 'url(' + path + ')').load();
-    document.fonts.add(face);
-    family = face.family;
-  }
-  if (family) {
-    font = JSON.stringify(family) + ', "PingFang SC", "Hiragino Sans GB", sans-serif';
-    scheduleFrame();
-  }
+let fontLoadPromise = null;
+function loadFont() {
+  if (fontLoadPromise) return fontLoadPromise;
+  fontLoadPromise = (async () => {
+    const path = 'fonts/NotoSansSC-Subset.ttf';
+    let family = dy.loadFont?.(path);
+    if (!family && typeof FontFace === 'function' && document.fonts) {
+      const face = await new FontFace('GameFont', 'url(' + path + ')').load();
+      document.fonts.add(face);
+      family = face.family;
+    }
+    if (family) {
+      font = JSON.stringify(family) + ', "PingFang SC", "Hiragino Sans GB", sans-serif';
+      scheduleFrame();
+    }
+  })();
+  return fontLoadPromise;
 }
 
 // ---------------- 启动 ----------------
@@ -334,6 +342,12 @@ if (browserDetail && Number.isInteger(devPots) && devPots >= 2 && devPots <= 6) 
   kitchen.state.potsUnlocked = devPots;
   kitchen.state.shiftStartPotsUnlocked = devPots;
   for (let i = 0; i < devPots; i++) kitchen.state.pots[i].unlocked = true;
+}
+const devCustomers = devParams ? Number(devParams.get('customers')) : NaN;
+if (browserDetail && Number.isInteger(devCustomers) && devCustomers > 1) {
+  while (kitchen.state.customers.length < Math.min(devCustomers, kitchen.state.queueCap || 3)) {
+    if (!kitchen.spawnCustomer()) break;
+  }
 }
 const fallbackScene = browserDetail ? 'detail' : 'feed';
 box = layoutBox();

@@ -148,7 +148,7 @@ export function character(c, x, bottom, width, height, index, patience) {
   c.restore();
 }
 
-function ticket(c, font, r, customer, selected, ready) {
+function ticket(c, font, r, customer, selected, ready, timerVisible = true) {
   const ratio = customer ? customer.patience / customer.maxPatience : 1;
   const edge = ready ? '#138c67' : selected ? '#c4371d' : '#854e32';
   const tsy = (r.h - 26) / 248;
@@ -176,10 +176,15 @@ function ticket(c, font, r, customer, selected, ready) {
   }
 
   const { order } = customer;
-  // 竖向耐心条
-  box(c, 26, -225, 10, 211, 5, '#8f4d28');
-  const h = Math.max(2, 207 * ratio);
-  box(c, 28, -16 - h, 6, h, 3, ratio < 0.25 ? '#f24324' : '#ffda24');
+  // 竖向耐心条（第 1、2 教学单未引入倒计时，显示柔和常绿静态条）
+  if (timerVisible) {
+    box(c, 26, -225, 10, 211, 5, '#8f4d28');
+    const h = Math.max(2, 207 * ratio);
+    box(c, 28, -16 - h, 6, h, 3, ratio < 0.25 ? '#f24324' : '#ffda24');
+  } else {
+    box(c, 26, -225, 10, 211, 5, '#8a918e');
+    box(c, 28, -223, 6, 207, 3, '#a7c2b6');
+  }
 
   const x = -6;
   if (ready || selected) box(c, -35, -230, 58, 25, 7, ready ? '#138c67' : '#c93c23');
@@ -202,13 +207,17 @@ function ticket(c, font, r, customer, selected, ready) {
   }
 
   const sy = pair ? -86 : -104;
-  for (let i = 0; i < order.spice; i++) {
-    const dx = x + (i - (order.spice - 1) / 2) * 18;
-    line(c, '#8b4430', 5, [dx, sy], [dx + 8, sy - 14]);
-    oval(c, dx, sy, 9, 10, '#e62d17', '#862717', 1.8);
-    oval(c, dx - 2, sy - 3, 3.8, 2, '#ffdf78');
+  if (order.spice > 0) {
+    for (let i = 0; i < order.spice; i++) {
+      const dx = x + (i - (order.spice - 1) / 2) * 18;
+      line(c, '#8b4430', 5, [dx, sy], [dx + 8, sy - 14]);
+      oval(c, dx, sy, 9, 10, '#e62d17', '#862717', 1.8);
+      oval(c, dx - 2, sy - 3, 3.8, 2, '#ffdf78');
+    }
+    drawText(c, font, order.spice + '勺辣', x, sy + 21, 19, '#ab2113');
+  } else {
+    drawText(c, font, '不加辣', x, sy + 14, 19, '#1c785c');
   }
-  drawText(c, font, order.spice + '勺辣', x, sy + 21, 19, '#ab2113');
 
   order.avoid.forEach((id, i) => {
     const y = -39 + i * 23;
@@ -222,12 +231,15 @@ function ticket(c, font, r, customer, selected, ready) {
 }
 
 export function queue(c, font, b, state) {
-  for (const r of b.customers) {
+  const serialOne = state.queueCap === 1;
+  const slots = serialOne ? b.customers.slice(0, 1) : b.customers;
+  for (const r of slots) {
     const person = state.customers[r.index];
+    if (serialOne && !person) continue;
     const index = person ? person.id - 1 : state.nextCustomerId - 1 + r.index - state.customers.length;
     const patience = person ? person.patience / person.maxPatience : 1;
     const ready = person && state.pots.some((p) => p.stage === 'boiling' && matchesOrder(p, person.order));
     character(c, r.x + r.w * 0.292, r.y + r.h, r.w * 0.652, r.h - 2, index, patience);
-    ticket(c, font, r, person, person?.id === state.selectedCustomerId, ready);
+    ticket(c, font, r, person, person?.id === state.selectedCustomerId, ready, state.timerVisible !== false);
   }
 }

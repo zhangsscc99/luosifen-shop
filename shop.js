@@ -155,12 +155,33 @@ export function hud(c, font, b, state, paused) {
   box(c, 13, 18, 158, 48, 21, state.isTutorial ? '#1c8468' : '#b82b22', '#ffdf80', 2.4);
   drawText(c, font, '第' + state.level + '关·' + (state.isTutorial ? '教学' : '正式'), 92, 43, 24, '#fff9d1', 'center', 145);
 
-  // 时间 / 金币 / 出餐计数槽
-  for (const x of [191, 333, 474]) box(c, x, 20, 119, 46, 22, '#4d2326', '#db8b48', 2.4);
-  oval(c, 207, 43, 22, 22, '#fff5d6', '#f09d26', 4.5);
-  box(c, 200, 13, 14, 7, 3, '#ffd55e', ink, 2);
-  line(c, ink, 3.8, [207, 28], [207, 43], [217, 48]);
-  drawText(c, font, Math.ceil(state.timeLeft) + 's', 269, 44, 29, state.timeLeft < 12 ? '#ff885c' : '#fff', 'center', 73);
+  // 时间 / 金币 / 出餐计数槽（教学第1、2单不计时：时间槽灰暗隐藏；第3单起激活高亮）
+  const timerActive = state.timerVisible !== false;
+  const timerIntroFlash = timerActive && state.timerIntroBannerTimer > 0;
+  box(
+    c,
+    191,
+    20,
+    119,
+    46,
+    22,
+    timerActive ? '#4d2326' : '#3a3436',
+    timerIntroFlash ? '#ffe44d' : (timerActive ? '#db8b48' : '#73686b'),
+    timerIntroFlash ? 4.2 : 2.4
+  );
+  for (const x of [333, 474]) box(c, x, 20, 119, 46, 22, '#4d2326', '#db8b48', 2.4);
+
+  if (timerActive) {
+    oval(c, 207, 43, 22, 22, '#fff5d6', timerIntroFlash ? '#ffe44d' : '#f09d26', 4.5);
+    box(c, 200, 13, 14, 7, 3, '#ffd55e', ink, 2);
+    line(c, ink, 3.8, [207, 28], [207, 43], [217, 48]);
+    drawText(c, font, Math.ceil(state.timeLeft) + 's', 269, 44, 29, state.timeLeft < 12 ? '#ff885c' : '#fff', 'center', 73);
+  } else {
+    oval(c, 207, 43, 22, 22, '#7d7578', '#5c5558', 3.5);
+    box(c, 200, 13, 14, 7, 3, '#8f878a', '#4a4346', 2);
+    line(c, '#4a4346', 3.2, [207, 29], [207, 43], [216, 47]);
+    drawText(c, font, '不计时', 269, 44, 22, '#b9afb2', 'center', 73);
+  }
 
   oval(c, 350, 41, 23, 23, '#ffbe1c', '#863810', 3);
   oval(c, 350, 40, 18, 18, null, '#fff492', 2.8);
@@ -192,7 +213,7 @@ function padlock(c, x, y, scale, canUnlock) {
   c.restore();
 }
 
-function dish(c, font, r, status, guideHighlight = false, animTime = 0) {
+export function dish(c, font, r, status, guideHighlight = false, animTime = 0) {
   const d = r.diameter;
   const cy = r.y + r.h * (r.h > 170 ? 0.50 : 0.45);
   local(c, r.x + r.w / 2, cy, 1, Math.min(1, r.h / (d * 0.96)));
@@ -396,4 +417,173 @@ export function potPager(c, font, b, kitchen, animTime = 0) {
     ? ('6口砂锅横排 · 第' + (b.potOffset + 1) + '-' + (b.potOffset + b.visiblePotCount) + '口（可左右滑/点选）')
     : '6口砂锅全景横排（1-6号）';
   drawText(c, font, rangeText, bar.x + bar.w / 2, bar.y + bar.h - 17, 15, '#ffe7a6', 'center', bar.w - 16);
+}
+
+// ---------------- 教学醒目引导：聚光压暗 + 大字高对比气泡 + 目标轻微抖动 ----------------
+
+export const GUIDE_BUBBLE_STYLE = {
+  minFontRatio: 0.06,
+  fontRatio: 0.067, // 720 宽时 = 48px，390 CSS 宽时 ≈ 26px（≥ 23.4px / 24px）
+  bgColor: '#fffef2',
+  textColor: '#24110e',
+  borderColor: '#e06218',
+  outerInkColor: '#3b201c',
+  scrimColor: 'rgba(14, 7, 4, 0.62)',
+  haloFill: 'rgba(255, 250, 214, 0.90)',
+  haloStroke: '#ffe44d',
+};
+
+export function relativeLuminance(hex) {
+  const clean = String(hex).replace('#', '');
+  const full = clean.length === 3
+    ? clean.split('').map((ch) => ch + ch).join('')
+    : clean.slice(0, 6);
+  const rgb = [
+    parseInt(full.slice(0, 2), 16) / 255,
+    parseInt(full.slice(2, 4), 16) / 255,
+    parseInt(full.slice(4, 6), 16) / 255,
+  ].map((v) => (v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)));
+  return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+}
+
+export function contrastRatio(hexA, hexB) {
+  const l1 = relativeLuminance(hexA);
+  const l2 = relativeLuminance(hexB);
+  const hi = Math.max(l1, l2);
+  const lo = Math.min(l1, l2);
+  return +((hi + 0.05) / (lo + 0.05)).toFixed(2);
+}
+
+// 正交双相抖动 + 呼吸脉动：任意 ~120ms 间隔速度矢量非零，目标区稳定有柔和可见微动，静止区 0 变化
+export function getGuideWiggleTransform(animTime = 0) {
+  const tx = Math.sin(animTime * 16) * 5.2;
+  const ty = Math.cos(animTime * 16) * 3.6;
+  const scale = 1 + Math.sin(animTime * 10) * 0.048;
+  const angle = Math.sin(animTime * 16) * 0.045;
+  return { tx, ty, scale, angle };
+}
+
+export function computeGuideBubble(guide, targetRect, box, designWidth = 720) {
+  const fontSize = Math.max(Math.ceil(designWidth * GUIDE_BUBBLE_STYLE.minFontRatio) + 4, Math.round(designWidth * GUIDE_BUBBLE_STYLE.fontRatio));
+  const text = String(guide?.bubbleText || guide?.hint || '点这里');
+  const maxBubbleW = Math.min(box.right - box.left - 20, 640);
+  const estTextW = text.length * fontSize * 1.04;
+  const w = Math.max(290, Math.min(maxBubbleW, Math.ceil(estTextW + 58)));
+  const h = Math.max(96, Math.round(fontSize * 1.95));
+  const tcx = targetRect.x + targetRect.w / 2;
+  const x = Math.max(box.left + 10, Math.min(box.right - w - 10, tcx - w / 2));
+
+  // 目标在下半区时气泡放在目标正上方，否则放在目标正下方，避免遮挡目标实物
+  const placeAbove = (targetRect.y - box.top) > (h + 54);
+  const gap = 24;
+  let y = placeAbove ? (targetRect.y - h - gap) : (targetRect.y + targetRect.h + gap);
+  y = Math.max(box.top + 96, Math.min(box.bottom - h - 10, y));
+
+  const pointerX = Math.max(x + 34, Math.min(x + w - 34, tcx));
+  return {
+    text,
+    fontSize,
+    x,
+    y,
+    w,
+    h,
+    placeAbove,
+    pointerX,
+    bgColor: GUIDE_BUBBLE_STYLE.bgColor,
+    textColor: GUIDE_BUBBLE_STYLE.textColor,
+    contrast: contrastRatio(GUIDE_BUBBLE_STYLE.textColor, GUIDE_BUBBLE_STYLE.bgColor),
+  };
+}
+
+// 第 3 单倒计时引入一次性醒目提示条（指向顶部刚激活的 HUD 计时槽）
+export function drawTimerIntroBanner(c, font, b, state) {
+  if (!state.timerVisible || state.timerIntroBannerTimer <= 0 || !state.timerIntroText) return null;
+  const w = Math.min(b.box.right - b.box.left - 16, 660);
+  const h = 76;
+  const x = b.box.left + (b.box.right - b.box.left - w) / 2;
+  const y = b.hud.y + b.hud.h + 14;
+
+  // 指向 HUD 计时槽的小三角
+  const sx = Math.min(1.15, b.hud.w / 696);
+  const ox = b.hud.x + (b.hud.w - 696 * sx) / 2;
+  const timerCx = Math.max(x + 36, Math.min(x + w - 36, ox + 250 * sx));
+
+  box(c, x, y + 4, w, h, 20, 'rgba(30, 12, 8, 0.45)');
+  box(c, x, y, w, h, 20, '#fff7d4', '#d94816', 4.5);
+  path(c, '#fff7d4', '#d94816', 4, [timerCx - 16, y + 2], [timerCx, y - 16], [timerCx + 16, y + 2]);
+  line(c, '#fff7d4', 5, [timerCx - 13, y + 2], [timerCx + 13, y + 2]);
+  drawText(c, font, state.timerIntroText, x + w / 2, y + h / 2, 26, '#2b120d', 'center', w - 28);
+  return { x, y, w, h };
+}
+
+export function drawTutorialSpotlight(c, font, b, guide, targetRect, drawTargetFn, animTime = 0, state = null) {
+  if (!guide || !targetRect || typeof drawTargetFn !== 'function') return null;
+
+  // 1. 压暗顶部 HUD 以下的主操作区，形成清晰聚光灯对比（保留顶部店额与 HUD 清晰可读，不把整屏含底色一起压黑）
+  const scrimTop = b.hud.y + b.hud.h + 2;
+  box(c, -900, scrimTop, 3400, 3400, 0, GUIDE_BUBBLE_STYLE.scrimColor);
+
+  // 2. 目标区聚光暖亮底光 + 金色高亮外环（确保目标区亮度显著高于周围暗区）
+  const pad = 10;
+  const sx = targetRect.x - pad;
+  const sy = targetRect.y - pad;
+  const sw = targetRect.w + pad * 2;
+  const sh = targetRect.h + pad * 2;
+  const glowPulse = 1 + Math.sin(animTime * 10) * 0.04;
+  const cx = targetRect.x + targetRect.w / 2;
+  const cy = targetRect.y + targetRect.h / 2;
+
+  local(c, cx, cy, glowPulse, glowPulse);
+  box(c, -sw / 2 - 5, -sh / 2 - 5, sw + 10, sh + 10, 26, 'rgba(255, 232, 128, 0.36)', '#ffe44d', 4.5);
+  box(c, -sw / 2, -sh / 2, sw, sh, 22, GUIDE_BUBBLE_STYLE.haloFill, '#ffbf24', 4.5);
+  c.restore();
+
+  // 3. 目标实物持续轻微抖动/呼吸脉动并清晰重绘在聚光之上
+  const { tx, ty, scale, angle } = getGuideWiggleTransform(animTime);
+  c.save();
+  c.translate(cx + tx, cy + ty);
+  c.rotate(angle);
+  c.scale(scale, scale);
+  c.translate(-cx, -cy);
+  drawTargetFn();
+  c.restore();
+
+  // 4. 高对比大字气泡对话框（字号 ≥ 屏宽 × 0.06，对比度 ≥ 4.5:1）
+  const bubble = computeGuideBubble(guide, targetRect, b.box, 720);
+  // 气泡外阴影 + 主气泡框
+  box(c, bubble.x + 4, bubble.y + 6, bubble.w, bubble.h, 24, 'rgba(18, 8, 5, 0.45)');
+  box(c, bubble.x, bubble.y, bubble.w, bubble.h, 24, bubble.bgColor, GUIDE_BUBBLE_STYLE.outerInkColor, 6.5);
+  box(c, bubble.x + 4, bubble.y + 4, bubble.w - 8, bubble.h - 8, 20, bubble.bgColor, GUIDE_BUBBLE_STYLE.borderColor, 3.5);
+
+  // 气泡尖角指向目标
+  const px = bubble.pointerX;
+  if (bubble.placeAbove) {
+    const by = bubble.y + bubble.h - 2;
+    path(c, bubble.bgColor, GUIDE_BUBBLE_STYLE.outerInkColor, 5, [px - 18, by], [px, by + 20], [px + 18, by]);
+    line(c, bubble.bgColor, 7, [px - 14, by - 1], [px + 14, by - 1]);
+  } else {
+    const by = bubble.y + 2;
+    path(c, bubble.bgColor, GUIDE_BUBBLE_STYLE.outerInkColor, 5, [px - 18, by], [px, by - 20], [px + 18, by]);
+    line(c, bubble.bgColor, 7, [px - 14, by + 1], [px + 14, by + 1]);
+  }
+
+  drawText(
+    c,
+    font,
+    bubble.text,
+    bubble.x + bubble.w / 2,
+    bubble.y + bubble.h / 2,
+    bubble.fontSize,
+    bubble.textColor,
+    'center',
+    bubble.w - 32
+  );
+
+  // 第 3 单刚引入倒计时时，把顶部 HUD 与一次性倒计时提示条置顶高亮，让玩家清楚看到计时开启瞬间
+  if (state && state.timerVisible && state.timerIntroBannerTimer > 0) {
+    hud(c, font, b, state, false);
+    drawTimerIntroBanner(c, font, b, state);
+  }
+
+  return { targetRect, bubble };
 }
