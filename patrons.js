@@ -168,11 +168,19 @@ function ticket(c, font, r, customer, selected, ready) {
   if (ready || selected) box(c, -35, -230, 58, 25, 7, ready ? '#098665' : '#c73b23');
   drawText(c, font, ready ? '出餐' : customer.name, x, -217, 21, ready || selected ? '#fff' : ink, 'center', 55);
   const pair = order.extras.length > 1;
-  for (const [i, id] of order.extras.entries()) {
-    const y = pair ? -187 + i * 51 : -172;
-    porcelain(c, x, y, pair ? 42 : 56);
-    food(c, id, x, y - 2, pair ? 38 : 49);
-    drawText(c, font, INGREDIENT_MAP[id].name, x, y + (pair ? 23 : 31), 18, ink, 'center', 57);
+  if (order.extras.length === 0) {
+    const y = -172;
+    porcelain(c, x, y, 56);
+    noodles(c, x, y - 2, 46);
+    food(c, 'suansun', x, y - 4, 24);
+    drawText(c, font, '招牌原味', x, y + 31, 18, ink, 'center', 57);
+  } else {
+    for (const [i, id] of order.extras.entries()) {
+      const y = pair ? -187 + i * 51 : -172;
+      porcelain(c, x, y, pair ? 42 : 56);
+      food(c, id, x, y - 2, pair ? 38 : 49);
+      drawText(c, font, INGREDIENT_MAP[id].name, x, y + (pair ? 23 : 31), 18, ink, 'center', 57);
+    }
   }
   const sy = pair ? -86 : -104;
   for (let i = 0; i < order.spice; i++) {

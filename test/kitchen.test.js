@@ -13,7 +13,14 @@ import {
   MAX_CONSECUTIVE_FAILS,
   TUTORIAL_LEVELS,
   INGREDIENTS,
+  INITIAL_UNLOCKED_INGREDIENTS,
+  LOCKED_INGREDIENTS,
+  INGREDIENT_MAP,
+  BASE_PRICE,
+  getLevelConfig,
 } from '../kitchen.js';
+
+const ALL_INGREDIENT_IDS = INGREDIENTS.map((i) => i.id);
 
 function makeRng(seed = 42) {
   let s = seed >>> 0;
@@ -106,7 +113,7 @@ test('开局 2 锅、上限 6 锅、买锅扣金币且金币不足时拦截', ()
 });
 
 test('加料顺序：正确顺序可推进，错序/跳步被拦截', () => {
-  const k = createKitchen({ rng: makeRng(2) });
+  const k = createKitchen({ rng: makeRng(2), unlockedIngredients: ALL_INGREDIENT_IDS });
   k.state.customers = [];
   const order = makeFixedOrder({ spice: 2, avoid: ['cong'], extras: ['zhujiao'] });
   const c = k.spawnCustomer(order);
@@ -150,7 +157,7 @@ test('加料顺序：正确顺序可推进，错序/跳步被拦截', () => {
 
 test('辣度勺数映射：微辣 1 / 中辣 2 / 重辣 3，写错勺数判该单失败且只能丢垃圾桶', () => {
   for (const spice of [1, 2, 3]) {
-    const k = createKitchen({ rng: makeRng(10 + spice) });
+    const k = createKitchen({ rng: makeRng(10 + spice), unlockedIngredients: ALL_INGREDIENT_IDS });
     k.state.customers = [];
     const order = makeFixedOrder({ spice, avoid: ['cong'], extras: ['luosirou'] });
     const c = k.spawnCustomer(order);
@@ -181,7 +188,7 @@ test('辣度勺数映射：微辣 1 / 中辣 2 / 重辣 3，写错勺数判该�
   }
 
   // 少加勺数点开火煮也判做错（中辣 2 勺只加 1 勺）
-  const kUnder = createKitchen({ rng: makeRng(99) });
+  const kUnder = createKitchen({ rng: makeRng(99), unlockedIngredients: ALL_INGREDIENT_IDS });
   kUnder.state.customers = [];
   const order2 = makeFixedOrder({ spice: 2, avoid: ['cong'], extras: ['yazhang'] });
   const cUnder = kUnder.spawnCustomer(order2);
@@ -202,7 +209,7 @@ test('辣度勺数映射：微辣 1 / 中辣 2 / 重辣 3，写错勺数判该�
 test('教学关（1~2关）忌口键禁用+红叉警示且点击不加料，辣度给目标勺数提示，结束给过渡说明', () => {
   for (const tutorialLvl of [1, 2]) {
     for (const avoidItem of ['cong', 'xiangcai', 'suansun', 'huasheng', 'muer']) {
-      const k = createKitchen({ rng: makeRng(20 + tutorialLvl), initialLevel: tutorialLvl });
+      const k = createKitchen({ rng: makeRng(20 + tutorialLvl), initialLevel: tutorialLvl, unlockedIngredients: ALL_INGREDIENT_IDS });
       assert.equal(k.isTutorialLevel(), true);
       k.state.customers = [];
       const order = makeFixedOrder({ spice: 2, avoid: [avoidItem], extras: ['qingcai'] });
@@ -238,7 +245,7 @@ test('教学关（1~2关）忌口键禁用+红叉警示且点击不加料，辣�
   }
 
   // 教学最后一关（第 2 关）通关后应给出「我看不到提示了 / 后面没有提示了，靠你自己看订单」过渡说明
-  const kEnd = createKitchen({ rng: makeRng(25), initialLevel: TUTORIAL_LEVELS });
+  const kEnd = createKitchen({ rng: makeRng(25), initialLevel: TUTORIAL_LEVELS, unlockedIngredients: ALL_INGREDIENT_IDS });
   kEnd.state.customers = [];
   for (let i = 0; i < 3; i++) {
     const ord = makeFixedOrder({ spice: 1, avoid: ['cong'], extras: ['ludan'], reward: 34 });
@@ -266,7 +273,7 @@ test('教学关（1~2关）忌口键禁用+红叉警示且点击不加料，辣�
 
 test('正式关（≥3关）无任何提示：同一忌口键恢复正常态可加料，加错判做错→只能丢垃圾桶+扣金币', () => {
   for (const avoidItem of ['cong', 'xiangcai', 'suansun', 'huasheng', 'muer']) {
-    const k = createKitchen({ rng: makeRng(20), initialLevel: TUTORIAL_LEVELS + 1 });
+    const k = createKitchen({ rng: makeRng(20), initialLevel: TUTORIAL_LEVELS + 1, unlockedIngredients: ALL_INGREDIENT_IDS });
     assert.equal(k.isTutorialLevel(), false);
     k.state.shiftStartCoins = 100;
     k.state.coins = 100;
@@ -319,7 +326,7 @@ test('正式关（≥3关）无任何提示：同一忌口键恢复正常态可�
 });
 
 test('做错即扣金币：丢垃圾桶、糊锅、顾客耐心耗尽离店全部扣金币且账本一致', () => {
-  const k = createKitchen({ rng: makeRng(30) });
+  const k = createKitchen({ rng: makeRng(30), unlockedIngredients: ALL_INGREDIENT_IDS });
   k.state.shiftStartCoins = 100;
   k.state.coins = 100;
   k.state.customers = [];
@@ -378,7 +385,7 @@ test('做错即扣金币：丢垃圾桶、糊锅、顾客耐心耗尽离店全�
 
 test('经营失败（连续失误/损失超上限/未达标）出现重闯本关，无法跳过与靠买锅绕过，重闯复位金币与进度', () => {
   // 场景 A：正式关第 3 关，关初金币 ¥200、3 口锅；关内先赚 1 单再买第 4 口锅，随后连续失误 3 次触发经营失败
-  const k = createKitchen({ rng: makeRng(66), initialLevel: 3 });
+  const k = createKitchen({ rng: makeRng(66), initialLevel: 3, unlockedIngredients: ALL_INGREDIENT_IDS });
   k.state.coins = 200;
   k.state.shiftStartCoins = 200;
   k.state.potsUnlocked = 3;
@@ -457,7 +464,7 @@ test('经营失败（连续失误/损失超上限/未达标）出现重闯本关
   assert.equal(k.addWater(0).ok, true);
 
   // 场景 B：非连续失误但本关损失达上限（第 3 关 maxLoss = 36）同样判经营失败
-  const kLoss = createKitchen({ rng: makeRng(77), initialLevel: 3 });
+  const kLoss = createKitchen({ rng: makeRng(77), initialLevel: 3, unlockedIngredients: ALL_INGREDIENT_IDS });
   kLoss.state.customers = [];
   for (let i = 0; i < 3; i++) {
     // 每失误 1 次就交付 1 单打断连错计数，测试纯损失上限触发
@@ -513,7 +520,7 @@ test('顾客随机出现与排队上限、耐心耗尽离店、状态复位不�
 });
 
 test('关卡结算对账（收入-损失=净赚，与逐单累加一致）、结算买锅与进下一关不死锁', () => {
-  const k = createKitchen({ rng: makeRng(50) });
+  const k = createKitchen({ rng: makeRng(50), unlockedIngredients: ALL_INGREDIENT_IDS });
   k.state.customers = [];
 
   // 做成 2 单 + 加错菜丢桶 1 次
@@ -589,4 +596,243 @@ test('配料目录完整覆盖柳州螺蛳粉核心配料与加菜', () => {
   for (const required of ['suansun', 'muer', 'fuzhu', 'huasheng', 'suandoujiao', 'luosirou', 'zhujiao', 'yazhang', 'qingcai', 'ludan', 'cong', 'xiangcai', 'chili']) {
     assert.ok(ids.has(required), '缺少配料: ' + required);
   }
+});
+
+test('第 1 关可加配料数 ≤6 且无锁定碟可加，未解锁碟点击被拦截且显示价格', () => {
+  const k = createKitchen({ rng: makeRng(101) });
+  const unlocked = k.getUnlockedIngredients();
+  assert.ok(unlocked.length <= 6 && unlocked.length >= 5, '第 1 关开局可加配料应为 5-6 样，实际: ' + unlocked.length);
+  assert.deepEqual(unlocked, INITIAL_UNLOCKED_INGREDIENTS);
+
+  // 开局可加配料全部处于已解锁态
+  for (const id of unlocked) {
+    const st = k.getIngredientStatus(id, 0);
+    assert.equal(st.unlocked, true);
+    assert.equal(st.locked, false);
+    assert.equal(st.unlockPrice, 0);
+  }
+
+  // 所有未解锁碟子处于锁定态、显示解锁价格，且无论锅在何阶段点击加料均被拦截
+  assert.equal(LOCKED_INGREDIENTS.length, INGREDIENTS.length - unlocked.length);
+  k.addWater(0);
+  k.addNoodles(0);
+  for (const item of LOCKED_INGREDIENTS) {
+    const st = k.getIngredientStatus(item.id, 0);
+    assert.equal(st.locked, true, item.id + ' 第1关开局必须是锁定态');
+    assert.equal(st.unlocked, false);
+    assert.equal(st.disabled, true);
+    assert.ok(st.unlockPrice > 0, item.id + ' 必须显示大于 0 的解锁价格');
+    assert.equal(st.canUnlock, false, '0 金币时应显示买不起');
+
+    const addRes = k.addIngredient(item.id, 0);
+    assert.equal(addRes.ok, false);
+    assert.equal(addRes.locked, true);
+    assert.equal(addRes.blocked, true);
+    assert.equal(addRes.spoiled, false);
+    assert.equal(addRes.reason, 'ingredient_locked');
+    assert.equal(addRes.price, item.unlockPrice);
+    assert.match(addRes.message, new RegExp('¥' + item.unlockPrice));
+    assert.equal(k.state.pots[0].added.includes(item.id), false, '锁定碟绝不可加入锅中');
+    assert.equal(k.state.pots[0].stage, 'seasoning', '点锁定碟不得报废砂锅');
+  }
+});
+
+test('配料解锁：金币不足拦截、解锁扣钱且本关立即可用、永久保留与失败重闯回滚', () => {
+  const k = createKitchen({ rng: makeRng(202) });
+  const target = INGREDIENT_MAP.qingcai;
+  assert.equal(k.isIngredientUnlocked('qingcai'), false);
+
+  // 1. 金币不足拦截（0 金币 / 差 1 元）
+  const fail0 = k.unlockIngredient('qingcai');
+  assert.equal(fail0.ok, false);
+  assert.equal(fail0.reason, 'insufficient_coins');
+  assert.equal(fail0.price, target.unlockPrice);
+  assert.equal(k.isIngredientUnlocked('qingcai'), false);
+  assert.equal(k.state.coins, 0);
+
+  k.state.shiftStartCoins = target.unlockPrice - 1;
+  k.state.coins = target.unlockPrice - 1;
+  const failShort = k.unlockIngredient('qingcai');
+  assert.equal(failShort.ok, false);
+  assert.equal(failShort.reason, 'insufficient_coins');
+  assert.equal(k.state.coins, target.unlockPrice - 1);
+  assert.equal(k.isIngredientUnlocked('qingcai'), false);
+
+  // 2. 通过第 1 关真实做完 1 碗赚金币，应直接买得起最便宜配料（青菜 ¥25 ≤ 基础价 ¥28）
+  const kReal = createKitchen({ rng: makeRng(203) });
+  const firstCustomer = kReal.state.customers[0];
+  cookOrderToBoiling(kReal, 0, firstCustomer.order);
+  const served = kReal.servePot(0, firstCustomer.id);
+  assert.equal(served.ok, true);
+  assert.ok(kReal.state.coins >= target.unlockPrice, '第1关出1单即应买得起入门配料: ' + kReal.state.coins);
+  assert.equal(kReal.getIngredientStatus('qingcai', 0).canUnlock, true);
+
+  // 3. 金币足够解锁：扣钱、立即可用（同一关内直接可加入锅）
+  const coinsBefore = kReal.state.coins;
+  const unlocked = kReal.unlockIngredient('qingcai');
+  assert.equal(unlocked.ok, true);
+  assert.equal(unlocked.price, target.unlockPrice);
+  assert.equal(kReal.state.coins, coinsBefore - target.unlockPrice);
+  assert.equal(kReal.isIngredientUnlocked('qingcai'), true);
+  assert.equal(kReal.getIngredientStatus('qingcai', 0).locked, false);
+
+  // 重复解锁拦截
+  assert.equal(kReal.unlockIngredient('qingcai').reason, 'already_unlocked');
+
+  // 本关内立即可点并完成含青菜的订单
+  kReal.state.customers = [];
+  const vegOrder = {
+    spice: 1,
+    avoid: ['cong'],
+    baseRequired: ['suansun', 'muer', 'fuzhu', 'huasheng'],
+    extras: ['qingcai'],
+    garnishRequired: [],
+    reward: BASE_PRICE + 6,
+  };
+  const cVeg = kReal.spawnCustomer(vegOrder);
+  kReal.selectCustomer(cVeg.id);
+  cookOrderToBoiling(kReal, 0, vegOrder);
+  assert.equal(kReal.state.pots[0].added.includes('qingcai'), true, '解锁后本关应立即可加料');
+  assert.equal(kReal.servePot(0, cVeg.id).ok, true);
+
+  // 通关进入下一关后永久保留解锁状态，且云存档可恢复
+  kReal.state.timeLeft = 0.05;
+  kReal.tick(0.2);
+  assert.equal(kReal.state.phase, 'settlement');
+  assert.equal(kReal.state.settlement.passed, true);
+  const snap = kReal.snapshot();
+  assert.ok(snap.unlockedIngredients.includes('qingcai'));
+  assert.equal(kReal.startNextLevel().ok, true);
+  assert.equal(kReal.isIngredientUnlocked('qingcai'), true, '进入第 2 关后已解锁配料必须永久可用');
+
+  const kRestored = createKitchen({ rng: makeRng(204) });
+  kRestored.restore(snap);
+  assert.equal(kRestored.isIngredientUnlocked('qingcai'), true, '云存档恢复必须保留已解锁配料');
+
+  // 4. 本关内解锁后若本关经营失败，重闯时一并回滚金币与本关新解锁配料（防白嫖）
+  const kFail = createKitchen({ rng: makeRng(205), initialLevel: 3 });
+  kFail.state.shiftStartCoins = 100;
+  kFail.state.coins = 100;
+  assert.equal(kFail.unlockIngredient('ludan').ok, true);
+  assert.equal(kFail.isIngredientUnlocked('ludan'), true);
+  kFail.state.timeLeft = 0.05;
+  kFail.tick(0.2);
+  assert.equal(kFail.state.settlement.failed, true);
+  assert.equal(kFail.unlockIngredient('qingcai').reason, 'level_failed_must_retry');
+  assert.equal(kFail.retryLevel().ok, true);
+  assert.equal(kFail.state.coins, 100);
+  assert.equal(kFail.isIngredientUnlocked('ludan'), false);
+});
+
+test('订单生成器 200 单随机抽样零违规（绝不点出未解锁配料，且前两关保持低难度组合）', () => {
+  const scenarios = [
+    { name: '第1关开局6料', level: 1, extraUnlocked: [], maxAvoid: 1, maxExtras: 0, maxSpice: 2 },
+    { name: '第1关解锁青菜+香菜', level: 1, extraUnlocked: ['qingcai', 'xiangcai'], maxAvoid: 1, maxExtras: 1, maxSpice: 2 },
+    { name: '第2关解锁酸豆角+螺蛳肉+卤蛋', level: 2, extraUnlocked: ['suandoujiao', 'luosirou', 'ludan'], maxAvoid: 1, maxExtras: 1, maxSpice: 2 },
+    { name: '第3关部分解锁', level: 3, extraUnlocked: ['qingcai', 'zhujiao', 'xiangcai'], maxAvoid: 2, maxExtras: 2, maxSpice: 3 },
+    { name: '第4关全解锁', level: 4, extraUnlocked: LOCKED_INGREDIENTS.map((i) => i.id), maxAvoid: 2, maxExtras: 2, maxSpice: 3 },
+  ];
+
+  for (const sc of scenarios) {
+    const k = createKitchen({
+      rng: makeRng(300 + sc.level * 17 + sc.extraUnlocked.length),
+      initialLevel: sc.level,
+      unlockedIngredients: sc.extraUnlocked,
+    });
+    const unlockedSet = new Set(k.getUnlockedIngredients());
+    let violations = 0;
+
+    for (let i = 0; i < 200; i++) {
+      k.state.customers = [];
+      const c = k.spawnCustomer();
+      assert.ok(c, sc.name + ' 第 ' + i + ' 单生成失败');
+      const o = c.order;
+
+      // 断言所有订单引用配料均已解锁
+      const referenced = [...o.baseRequired, ...o.extras, ...o.garnishRequired, ...o.avoid, 'chili'];
+      for (const id of referenced) {
+        if (!unlockedSet.has(id)) violations += 1;
+      }
+
+      // 断言忌口与必加不冲突
+      for (const av of o.avoid) {
+        assert.equal(o.baseRequired.includes(av), false);
+        assert.equal(o.garnishRequired.includes(av), false);
+      }
+
+      // 断言难度曲线约束
+      assert.ok(o.avoid.length <= sc.maxAvoid, `${sc.name} 忌口数超限: ${o.avoid.length} > ${sc.maxAvoid}`);
+      assert.ok(o.extras.length <= sc.maxExtras, `${sc.name} 加菜数超限: ${o.extras.length} > ${sc.maxExtras}`);
+      assert.ok(o.spice >= 1 && o.spice <= sc.maxSpice, `${sc.name} 辣度越界: ${o.spice} not in [1, ${sc.maxSpice}]`);
+    }
+
+    assert.equal(violations, 0, `${sc.name} 200 单随机抽样出现未解锁配料违规: ${violations}`);
+  }
+});
+
+test('关卡 1→N 可用配料集合单调不减，且全解锁+全买锅经济可负担', () => {
+  // 场景 A：自然逐关推进 + 逐关赚币解锁，可用配料集合单调不减
+  const k = createKitchen({ rng: makeRng(404) });
+  const unlockPlan = [
+    ['qingcai', 'ludan'],       // L1
+    ['xiangcai', 'suandoujiao'], // L2
+    ['luosirou', 'yazhang'],    // L3
+    ['zhujiao'],                // L4
+    [],                         // L5
+  ];
+
+  let prevSet = new Set();
+  for (let lvl = 1; lvl <= 5; lvl++) {
+    for (const id of unlockPlan[lvl - 1]) {
+      const price = INGREDIENT_MAP[id].unlockPrice;
+      k.state.shiftStartCoins += price;
+      k.state.coins += price;
+      assert.equal(k.unlockIngredient(id).ok, true);
+    }
+    const curAvail = k.getAvailableIngredients();
+    const curSet = new Set(curAvail);
+    for (const prevId of prevSet) {
+      assert.ok(curSet.has(prevId), `第 ${lvl} 关丢失了之前可用的配料: ${prevId}`);
+    }
+    assert.ok(curSet.size >= prevSet.size, `第 ${lvl} 关可用配料数回退`);
+    prevSet = curSet;
+
+    // 关卡难度池配置本身也单调不减
+    if (lvl > 1) {
+      const prevCfg = getLevelConfig(lvl - 1);
+      const curCfg = getLevelConfig(lvl);
+      assert.ok(curCfg.maxSpice >= prevCfg.maxSpice);
+      assert.ok(curCfg.maxAvoid >= prevCfg.maxAvoid);
+      assert.ok(curCfg.maxExtras >= prevCfg.maxExtras);
+    }
+
+    // 达标通关进入下一关
+    if (lvl < 5) {
+      const cfg = getLevelConfig(lvl);
+      k.state.customers = [];
+      for (let s = 0; s < cfg.targetServed + 1; s++) {
+        const cust = k.spawnCustomer();
+        k.selectCustomer(cust.id);
+        cookOrderToBoiling(k, 0, cust.order);
+        assert.equal(k.servePot(0, cust.id).ok, true);
+      }
+      k.state.timeLeft = 0.05;
+      k.tick(0.2);
+      assert.equal(k.state.settlement.passed, true);
+      assert.equal(k.startNextLevel().ok, true);
+    }
+  }
+  assert.equal(prevSet.size, INGREDIENTS.length, '推进至第 5 关时应已解锁全部 13 样配料');
+
+  // 场景 B：经济模型可负担性断言（4 关累计保守收益覆盖 7 配料解锁 + 4 口新锅）
+  const totalIngredientCost = LOCKED_INGREDIENTS.reduce((sum, i) => sum + i.unlockPrice, 0);
+  const totalPotCost = POT_PRICES.reduce((sum, p) => sum + p, 0);
+  const cheapestIngredient = Math.min(...LOCKED_INGREDIENTS.map((i) => i.unlockPrice));
+  assert.ok(cheapestIngredient <= BASE_PRICE, '最便宜配料应在第 1 关首单后即可解锁');
+  // 保守估计 4 关共出 26 单（L1:5, L2:6, L3:7, L4:8），均单 ¥38.5，扣 3 次失误 -¥36 => ¥965
+  const conservativeFourLevelNet = 26 * 38.5 - 3 * TRASH_LOSS;
+  assert.ok(
+    conservativeFourLevelNet >= totalIngredientCost + totalPotCost,
+    `4 关保守净收益 ¥${conservativeFourLevelNet} 应覆盖全配料(¥${totalIngredientCost})+全买锅(¥${totalPotCost})`
+  );
 });

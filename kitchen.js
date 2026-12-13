@@ -28,29 +28,34 @@ export const SPICE_SHORT = {
 };
 
 // 依据柳州螺蛳粉行业标准整理的配料目录（分组：base 必配 / extra 加菜 / finish 佐料与辣油）
+// 开局第 1 关仅解锁 6 样最常见核心配料（酸笋/木耳/腐竹/花生/葱花/辣椒油），其余 7 样需用金币永久解锁
+export const UNLOCK_FLAVOR_BONUS = 3;
+
 export const INGREDIENTS = [
   // 必配底料
-  { id: 'suansun', name: '酸笋', group: 'base', unit: '1勺', avoidable: true, color: '#e5c158', accent: '#9e7419' },
-  { id: 'muer', name: '木耳', group: 'base', unit: '1勺', avoidable: true, color: '#3b3330', accent: '#6d5f59' },
-  { id: 'fuzhu', name: '腐竹', group: 'base', unit: '1把', avoidable: false, color: '#f3c669', accent: '#b87a1e' },
-  { id: 'huasheng', name: '花生', group: 'base', unit: '1勺', avoidable: true, color: '#d48d53', accent: '#8c4b1e' },
-  { id: 'suandoujiao', name: '酸豆角', group: 'base', unit: '1勺', avoidable: false, color: '#7ea147', accent: '#486320' },
+  { id: 'suansun', name: '酸笋', group: 'base', unit: '1勺', avoidable: true, unlockPrice: 0, unlockLevel: 1, color: '#e5c158', accent: '#9e7419' },
+  { id: 'muer', name: '木耳', group: 'base', unit: '1勺', avoidable: true, unlockPrice: 0, unlockLevel: 1, color: '#3b3330', accent: '#6d5f59' },
+  { id: 'fuzhu', name: '腐竹', group: 'base', unit: '1把', avoidable: false, unlockPrice: 0, unlockLevel: 1, color: '#f3c669', accent: '#b87a1e' },
+  { id: 'huasheng', name: '花生', group: 'base', unit: '1勺', avoidable: true, unlockPrice: 0, unlockLevel: 1, color: '#d48d53', accent: '#8c4b1e' },
+  { id: 'suandoujiao', name: '酸豆角', group: 'base', unit: '1勺', avoidable: false, unlockPrice: 35, unlockLevel: 2, flavorBonus: UNLOCK_FLAVOR_BONUS, color: '#7ea147', accent: '#486320' },
   // 点单加菜
-  { id: 'luosirou', name: '螺蛳肉', group: 'extra', unit: '1勺', avoidable: false, color: '#7b5842', accent: '#462e20' },
-  { id: 'zhujiao', name: '猪脚', group: 'extra', unit: '1只', avoidable: false, color: '#c86a3a', accent: '#7c3312' },
-  { id: 'yazhang', name: '鸭掌', group: 'extra', unit: '1只', avoidable: false, color: '#d98a4e', accent: '#8e4a18' },
-  { id: 'qingcai', name: '青菜', group: 'extra', unit: '1把', avoidable: false, color: '#4ea854', accent: '#236629' },
-  { id: 'ludan', name: '卤蛋', group: 'extra', unit: '1颗', avoidable: false, color: '#b86d37', accent: '#6b3714' },
+  { id: 'luosirou', name: '螺蛳肉', group: 'extra', unit: '1勺', avoidable: false, unlockPrice: 45, unlockLevel: 2, extraBonus: 8, color: '#7b5842', accent: '#462e20' },
+  { id: 'zhujiao', name: '猪脚', group: 'extra', unit: '1只', avoidable: false, unlockPrice: 65, unlockLevel: 3, extraBonus: 12, color: '#c86a3a', accent: '#7c3312' },
+  { id: 'yazhang', name: '鸭掌', group: 'extra', unit: '1只', avoidable: false, unlockPrice: 55, unlockLevel: 3, extraBonus: 10, color: '#d98a4e', accent: '#8e4a18' },
+  { id: 'qingcai', name: '青菜', group: 'extra', unit: '1把', avoidable: false, unlockPrice: 25, unlockLevel: 1, extraBonus: 6, color: '#4ea854', accent: '#236629' },
+  { id: 'ludan', name: '卤蛋', group: 'extra', unit: '1颗', avoidable: false, unlockPrice: 30, unlockLevel: 1, extraBonus: 6, color: '#b86d37', accent: '#6b3714' },
   // 佐料与辣油
-  { id: 'cong', name: '葱花', group: 'finish', unit: '1撮', avoidable: true, color: '#53b85b', accent: '#1e6e26' },
-  { id: 'xiangcai', name: '香菜', group: 'finish', unit: '1撮', avoidable: true, color: '#2fa872', accent: '#125c3b' },
-  { id: 'chili', name: '辣椒油', group: 'finish', unit: '1勺', avoidable: false, isChili: true, color: '#e03526', accent: '#8f1208' },
+  { id: 'cong', name: '葱花', group: 'finish', unit: '1撮', avoidable: true, unlockPrice: 0, unlockLevel: 1, color: '#53b85b', accent: '#1e6e26' },
+  { id: 'xiangcai', name: '香菜', group: 'finish', unit: '1撮', avoidable: true, unlockPrice: 30, unlockLevel: 1, flavorBonus: UNLOCK_FLAVOR_BONUS, color: '#2fa872', accent: '#125c3b' },
+  { id: 'chili', name: '辣椒油', group: 'finish', unit: '1勺', avoidable: false, isChili: true, unlockPrice: 0, unlockLevel: 1, color: '#e03526', accent: '#8f1208' },
 ];
 
 export const INGREDIENT_MAP = Object.fromEntries(INGREDIENTS.map((item) => [item.id, item]));
 export const BASE_INGREDIENTS = INGREDIENTS.filter((i) => i.group === 'base');
 export const EXTRA_INGREDIENTS = INGREDIENTS.filter((i) => i.group === 'extra');
 export const FINISH_INGREDIENTS = INGREDIENTS.filter((i) => i.group === 'finish');
+export const INITIAL_UNLOCKED_INGREDIENTS = INGREDIENTS.filter((i) => i.unlockPrice === 0).map((i) => i.id);
+export const LOCKED_INGREDIENTS = INGREDIENTS.filter((i) => i.unlockPrice > 0);
 
 export const DEFAULT_LEVELS = [
   {
@@ -62,9 +67,11 @@ export const DEFAULT_LEVELS = [
     patience: 38,
     cookDuration: 4.2,
     boilWindow: 6.0,
+    minSpice: 1,
+    maxSpice: 2,
     maxExtras: 1,
-    basePool: ['suansun', 'muer', 'fuzhu', 'huasheng'],
-    avoidPool: ['cong', 'xiangcai', 'suansun'],
+    basePool: ['suansun', 'muer', 'fuzhu', 'huasheng', 'suandoujiao'],
+    avoidPool: ['cong', 'suansun', 'huasheng', 'muer', 'xiangcai'],
     maxAvoid: 1,
     maxLoss: 48,
     targetServed: 2,
@@ -79,7 +86,9 @@ export const DEFAULT_LEVELS = [
     patience: 34,
     cookDuration: 4.0,
     boilWindow: 5.4,
-    maxExtras: 2,
+    minSpice: 1,
+    maxSpice: 2,
+    maxExtras: 1,
     basePool: ['suansun', 'muer', 'fuzhu', 'huasheng', 'suandoujiao'],
     avoidPool: ['cong', 'xiangcai', 'suansun', 'huasheng', 'muer'],
     maxAvoid: 1,
@@ -96,6 +105,8 @@ export const DEFAULT_LEVELS = [
     patience: 30,
     cookDuration: 3.8,
     boilWindow: 4.8,
+    minSpice: 1,
+    maxSpice: 3,
     maxExtras: 2,
     basePool: ['suansun', 'muer', 'fuzhu', 'huasheng', 'suandoujiao'],
     avoidPool: ['cong', 'xiangcai', 'suansun', 'huasheng', 'muer'],
@@ -113,6 +124,8 @@ export const DEFAULT_LEVELS = [
     patience: 27,
     cookDuration: 3.6,
     boilWindow: 4.4,
+    minSpice: 1,
+    maxSpice: 3,
     maxExtras: 2,
     basePool: ['suansun', 'muer', 'fuzhu', 'huasheng', 'suandoujiao'],
     avoidPool: ['cong', 'xiangcai', 'suansun', 'huasheng', 'muer'],
@@ -197,6 +210,8 @@ export function getLevelConfig(level, customLevels) {
   if (level <= list.length) {
     const base = list[Math.max(0, level - 1)];
     return {
+      minSpice: 1,
+      maxSpice: isTutorialLevelNumber(level) ? 2 : 3,
       maxLoss: isTutorialLevelNumber(level) ? 48 : 36,
       targetServed: Math.min(4, 1 + level),
       minNetCoins: 10 + level * 10,
@@ -211,6 +226,8 @@ export function getLevelConfig(level, customLevels) {
     level,
     tutorial: false,
     title: '柳州金牌店·第' + level + '关',
+    minSpice: last.minSpice ?? 1,
+    maxSpice: last.maxSpice ?? 3,
     duration: last.duration,
     spawnInterval: Math.max(4.4, +(last.spawnInterval - extraLvl * 0.3).toFixed(2)),
     patience: Math.max(22, last.patience - extraLvl),
@@ -225,6 +242,14 @@ export function getLevelConfig(level, customLevels) {
 export function createKitchen(options = {}) {
   const rng = typeof options.rng === 'function' ? options.rng : Math.random;
   let levels = options.levels || DEFAULT_LEVELS;
+  const initialUnlocked = Array.from(
+    new Set([
+      ...INITIAL_UNLOCKED_INGREDIENTS,
+      ...(Array.isArray(options.unlockedIngredients)
+        ? options.unlockedIngredients.filter((id) => Boolean(INGREDIENT_MAP[id]))
+        : []),
+    ])
+  );
 
   const state = {
     phase: 'playing', // playing | settlement
@@ -238,6 +263,9 @@ export function createKitchen(options = {}) {
     shiftStartCoins: 0,
     shiftStartPotsUnlocked: INITIAL_POTS,
     shiftSpentOnPots: 0,
+    unlockedIngredients: [...initialUnlocked],
+    shiftStartUnlockedIngredients: [...initialUnlocked],
+    shiftSpentOnIngredients: 0,
     bestRevenue: 0,
     potsUnlocked: INITIAL_POTS,
     pots: Array.from({ length: MAX_POTS }, (_, i) => createPot(i, i < INITIAL_POTS)),
@@ -280,7 +308,26 @@ export function createKitchen(options = {}) {
   }
 
   function recomputeCoins() {
-    state.coins = Math.max(0, state.shiftStartCoins + state.levelRevenue - state.levelLoss - state.shiftSpentOnPots);
+    state.coins = Math.max(
+      0,
+      state.shiftStartCoins +
+        state.levelRevenue -
+        state.levelLoss -
+        state.shiftSpentOnPots -
+        state.shiftSpentOnIngredients
+    );
+  }
+
+  function isIngredientUnlocked(ingredientId) {
+    return state.unlockedIngredients.includes(ingredientId);
+  }
+
+  function getUnlockedIngredients() {
+    return [...state.unlockedIngredients];
+  }
+
+  function getAvailableIngredients() {
+    return INGREDIENTS.filter((i) => state.unlockedIngredients.includes(i.id)).map((i) => i.id);
   }
 
   function currentConfig() {
@@ -297,26 +344,48 @@ export function createKitchen(options = {}) {
   }
 
   function createOrder(cfg) {
-    const spice = (Math.floor(rng() * 3) % 3) + 1; // 1 | 2 | 3
-    const avoidCount = cfg.maxAvoid >= 2 && rng() < 0.38 ? 2 : 1;
+    const unlockedSet = new Set(state.unlockedIngredients);
+    const minSpice = Math.max(1, cfg.minSpice ?? 1);
+    const maxSpice = Math.min(3, Math.max(minSpice, cfg.maxSpice ?? 3));
+    const spiceRange = maxSpice - minSpice + 1;
+    const spice = minSpice + (Math.floor(rng() * spiceRange) % spiceRange);
+
+    const eligibleAvoid = (cfg.avoidPool || []).filter((id) => unlockedSet.has(id));
+    const avoidCount =
+      cfg.maxAvoid >= 2 && eligibleAvoid.length >= 2 && rng() < 0.38
+        ? 2
+        : eligibleAvoid.length >= 1
+          ? 1
+          : 0;
     const avoid = [];
-    const pool = [...cfg.avoidPool];
+    const pool = [...eligibleAvoid];
     for (let i = 0; i < avoidCount && pool.length; i++) {
       const idx = Math.floor(rng() * pool.length) % pool.length;
       avoid.push(pool.splice(idx, 1)[0]);
     }
-    const baseRequired = cfg.basePool.filter((id) => !avoid.includes(id));
-    const garnishRequired = ['cong', 'xiangcai'].filter((id) => !avoid.includes(id));
 
-    const extraCount = cfg.maxExtras >= 2 && rng() < 0.45 ? 2 : 1;
-    const extraPool = EXTRA_INGREDIENTS.map((i) => i.id);
+    const baseRequired = (cfg.basePool || []).filter((id) => unlockedSet.has(id) && !avoid.includes(id));
+    const garnishRequired = ['cong', 'xiangcai'].filter((id) => unlockedSet.has(id) && !avoid.includes(id));
+
+    const eligibleExtras = EXTRA_INGREDIENTS.map((i) => i.id).filter((id) => unlockedSet.has(id));
+    const extraCount =
+      eligibleExtras.length === 0 || cfg.maxExtras <= 0
+        ? 0
+        : cfg.maxExtras >= 2 && eligibleExtras.length >= 2 && rng() < 0.45
+          ? 2
+          : 1;
+    const extraPool = [...eligibleExtras];
     const extras = [];
     for (let i = 0; i < extraCount && extraPool.length; i++) {
       const idx = Math.floor(rng() * extraPool.length) % extraPool.length;
       extras.push(extraPool.splice(idx, 1)[0]);
     }
 
-    const reward = BASE_PRICE + extras.length * EXTRA_BONUS + (spice - 1) * 2;
+    const extrasReward = extras.reduce((sum, id) => sum + (INGREDIENT_MAP[id]?.extraBonus ?? EXTRA_BONUS), 0);
+    const flavorReward =
+      (baseRequired.includes('suandoujiao') ? (INGREDIENT_MAP.suandoujiao.flavorBonus || 0) : 0) +
+      (garnishRequired.includes('xiangcai') ? (INGREDIENT_MAP.xiangcai.flavorBonus || 0) : 0);
+    const reward = BASE_PRICE + extrasReward + flavorReward + (spice - 1) * 2;
     return {
       spice,
       avoid,
@@ -367,6 +436,8 @@ export function createKitchen(options = {}) {
     state.shiftStartCoins = state.coins;
     state.shiftStartPotsUnlocked = state.potsUnlocked;
     state.shiftSpentOnPots = 0;
+    state.shiftStartUnlockedIngredients = [...state.unlockedIngredients];
+    state.shiftSpentOnIngredients = 0;
     state.levelRevenue = 0;
     state.levelLoss = 0;
     state.servedCount = 0;
@@ -491,6 +562,10 @@ export function createKitchen(options = {}) {
       transitionNotice,
       shiftStartCoins: state.shiftStartCoins,
       shiftStartPotsUnlocked: state.shiftStartPotsUnlocked,
+      spentOnPots: state.shiftSpentOnPots,
+      spentOnIngredients: state.shiftSpentOnIngredients,
+      unlockedCount: state.unlockedIngredients.length,
+      totalIngredients: INGREDIENTS.length,
       maxLoss: state.maxLoss,
       targetServed: state.targetServed,
       minNetCoins: state.minNetCoins,
@@ -528,9 +603,10 @@ export function createKitchen(options = {}) {
     if (state.phase !== 'settlement' || !state.settlement?.failed) {
       return { ok: false, reason: 'not_in_failed_settlement' };
     }
-    // 严格复位金币与砂锅数量至本关开始值（杜绝买锅绕过或带走亏空）
+    // 严格复位金币、砂锅数量与本关内新解锁配料至本关开始值（杜绝买锅/解锁绕过或带走亏空）
     state.coins = state.shiftStartCoins;
     state.potsUnlocked = state.shiftStartPotsUnlocked;
+    state.unlockedIngredients = [...state.shiftStartUnlockedIngredients];
     const cfg = currentConfig();
     state.transitionBanner = '';
     state.transitionBannerTimer = 0;
@@ -609,6 +685,55 @@ export function createKitchen(options = {}) {
     return { ok: true, potIndex, price, potsUnlocked: state.potsUnlocked, coins: state.coins };
   }
 
+  function unlockIngredient(ingredientId) {
+    const item = INGREDIENT_MAP[ingredientId];
+    if (!item) return { ok: false, reason: 'unknown_ingredient' };
+    if (state.phase === 'settlement' && state.settlement?.failed) {
+      setNotice('经营失败无法解锁配料，请先重闯本关！', 'bad', 3);
+      return { ok: false, reason: 'level_failed_must_retry', item: ingredientId };
+    }
+    if (isIngredientUnlocked(ingredientId)) {
+      return { ok: false, reason: 'already_unlocked', item: ingredientId, coins: state.coins };
+    }
+    const price = item.unlockPrice || 0;
+    if (state.coins < price) {
+      state.blockedIngredientId = ingredientId;
+      state.blockedFlashTimer = 0.45;
+      const msg = '金币不足！解锁「' + item.name + '」需 ¥' + price + '（当前 ¥' + state.coins + '）';
+      setNotice(msg, 'warn', 2.8);
+      return {
+        ok: false,
+        blocked: true,
+        locked: true,
+        reason: 'insufficient_coins',
+        item: ingredientId,
+        price,
+        coins: state.coins,
+        message: msg,
+      };
+    }
+    if (state.phase === 'playing') {
+      state.shiftSpentOnIngredients += price;
+      recomputeCoins();
+    } else {
+      state.coins -= price;
+    }
+    state.unlockedIngredients.push(ingredientId);
+    if (state.settlement) {
+      state.settlement.coins = state.coins;
+      state.settlement.unlockedCount = state.unlockedIngredients.length;
+    }
+    pushPopup('解锁' + item.name + '!', '#ffd166', state.selectedPotId);
+    setNotice('已解锁「' + item.name + '」(-¥' + price + ')，本关立即可点！', 'good', 3.0);
+    return {
+      ok: true,
+      item: ingredientId,
+      price,
+      coins: state.coins,
+      unlockedIngredients: [...state.unlockedIngredients],
+    };
+  }
+
   function getPotOrFail(potId) {
     if (state.phase !== 'playing') return { error: { ok: false, reason: 'not_playing' } };
     const id = potId === undefined ? state.selectedPotId : potId;
@@ -678,6 +803,24 @@ export function createKitchen(options = {}) {
     if (error) return error;
     const item = INGREDIENT_MAP[ingredientId];
     if (!item) return { ok: false, reason: 'unknown_ingredient' };
+
+    if (!isIngredientUnlocked(ingredientId)) {
+      state.blockedIngredientId = ingredientId;
+      state.blockedFlashTimer = 0.45;
+      const msg = '「' + item.name + '」未解锁！需 ¥' + item.unlockPrice + ' 金币解锁';
+      setNotice(msg, 'warn', 2.8);
+      return {
+        ok: false,
+        blocked: true,
+        locked: true,
+        spoiled: false,
+        reason: 'ingredient_locked',
+        item: ingredientId,
+        price: item.unlockPrice,
+        coins: state.coins,
+        message: msg,
+      };
+    }
 
     if (pot.stage === 'spoiled') {
       setNotice('做错的餐只能扔进垃圾桶！', 'bad');
@@ -1083,34 +1226,43 @@ export function createKitchen(options = {}) {
     const pot = state.pots[potId];
     const order = getActiveOrder(potId);
     const info = INGREDIENT_MAP[ingredientId];
+    const unlocked = isIngredientUnlocked(ingredientId);
+    const locked = !unlocked;
+    const unlockPrice = info ? (info.unlockPrice || 0) : 0;
+    const canUnlock = locked && state.coins >= unlockPrice;
     const tutorial = isTutorialLevel();
-    const avoided = Boolean(order && order.avoid.includes(ingredientId));
-    const avoidWarning = tutorial && avoided;
-    const disabled = avoidWarning;
+    const avoided = Boolean(unlocked && order && order.avoid.includes(ingredientId));
+    const avoidWarning = unlocked && tutorial && avoided;
+    const disabled = locked || avoidWarning;
     const added = Boolean(pot && pot.added.includes(ingredientId));
     const count = pot ? (pot.counts[ingredientId] || 0) : 0;
 
     let rawNeeded = false;
-    if (order && !avoided && pot && pot.stage === 'seasoning') {
+    if (unlocked && order && !avoided && pot && pot.stage === 'seasoning') {
       if (pot.subStep === 'base' && order.baseRequired.includes(ingredientId) && !added) rawNeeded = true;
       else if (pot.subStep === 'extra' && order.extras.includes(ingredientId) && !added) rawNeeded = true;
       else if (pot.subStep === 'finish') {
         if (ingredientId === 'chili' && pot.chiliSpoons < order.spice) rawNeeded = true;
         if (order.garnishRequired.includes(ingredientId) && !added) rawNeeded = true;
       }
-    } else if (order && !avoided && (!pot || pot.stage === 'empty' || pot.stage === 'broth')) {
+    } else if (unlocked && order && !avoided && (!pot || pot.stage === 'empty' || pot.stage === 'broth')) {
       if (order.extras.includes(ingredientId)) rawNeeded = true;
     }
 
     // 正式关不给任何提示：不显示忌口警示、不显示待加高亮、不提示辣椒油目标勺数
-    const needed = tutorial && rawNeeded;
-    const showSpiceTarget = tutorial && Boolean(info?.isChili && order);
+    const needed = unlocked && tutorial && rawNeeded;
+    const showSpiceTarget = unlocked && tutorial && Boolean(info?.isChili && order);
     const targetSpice = showSpiceTarget ? order.spice : null;
     const spiceHint = showSpiceTarget ? ('此单要 ' + order.spice + ' 勺') : '';
 
     return {
       id: ingredientId,
       isTutorial: tutorial,
+      unlocked,
+      locked,
+      unlockPrice,
+      unlockLevel: info ? (info.unlockLevel || 1) : 1,
+      canUnlock,
       avoided,
       avoidWarning,
       disabled,
@@ -1131,6 +1283,7 @@ export function createKitchen(options = {}) {
     return {
       coins: failed ? state.shiftStartCoins : state.coins,
       potsUnlocked: failed ? state.shiftStartPotsUnlocked : state.potsUnlocked,
+      unlockedIngredients: failed ? [...state.shiftStartUnlockedIngredients] : [...state.unlockedIngredients],
       level: state.level,
       bestRevenue: state.bestRevenue,
     };
@@ -1153,6 +1306,16 @@ export function createKitchen(options = {}) {
       state.potsUnlocked = data.potsUnlocked;
       state.shiftStartPotsUnlocked = Math.max(state.shiftStartPotsUnlocked, data.potsUnlocked);
       for (let i = 0; i < state.potsUnlocked; i++) state.pots[i].unlocked = true;
+    }
+    if (Array.isArray(data.unlockedIngredients)) {
+      const merged = new Set(state.unlockedIngredients);
+      for (const id of data.unlockedIngredients) {
+        if (INGREDIENT_MAP[id]) merged.add(id);
+      }
+      state.unlockedIngredients = [...merged];
+      if (state.phase === 'playing' && state.shiftSpentOnIngredients === 0) {
+        state.shiftStartUnlockedIngredients = [...state.unlockedIngredients];
+      }
     }
     if (data.bestRevenue && Number.isSafeInteger(data.bestRevenue) && data.bestRevenue > state.bestRevenue) {
       state.bestRevenue = data.bestRevenue;
@@ -1181,6 +1344,10 @@ export function createKitchen(options = {}) {
     selectPot,
     selectCustomer,
     buyPot,
+    unlockIngredient,
+    isIngredientUnlocked,
+    getUnlockedIngredients,
+    getAvailableIngredients,
     addWater,
     addNoodles,
     addIngredient,
