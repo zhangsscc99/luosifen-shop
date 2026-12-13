@@ -1,0 +1,952 @@
+// 《螺蛳粉小店》核心玩法引擎（纯规则、无 DOM/Canvas 依赖，支持注入 rng 做确定性单测）。
+
+export const INITIAL_POTS = 2;
+export const MAX_POTS = 6;
+export const MAX_QUEUE = 3;
+export const POT_PRICES = [0, 0, 60, 110, 180, 260];
+export const BASE_PRICE = 28;
+export const EXTRA_BONUS = 6;
+export const SPEED_BONUS = 4;
+export const TRASH_LOSS = 12;
+export const BURN_LOSS = 12;
+export const BURNT_RESET_DELAY = 1.2;
+export const MAX_CONSECUTIVE_FAILS = 5;
+
+export const SPICE_LABELS = {
+  1: '微辣(1勺)',
+  2: '中辣(2勺)',
+  3: '重辣(3勺)',
+};
+
+export const SPICE_SHORT = {
+  1: '微辣 1勺',
+  2: '中辣 2勺',
+  3: '重辣 3勺',
+};
+
+// 依据柳州螺蛳粉行业标准整理的配料目录（分组：base 必配 / extra 加菜 / finish 佐料与辣油）
+export const INGREDIENTS = [
+  // 必配底料
+  { id: 'suansun', name: '酸笋', group: 'base', unit: '1勺', avoidable: true, color: '#e5c158', accent: '#9e7419' },
+  { id: 'muer', name: '木耳', group: 'base', unit: '1勺', avoidable: true, color: '#3b3330', accent: '#6d5f59' },
+  { id: 'fuzhu', name: '腐竹', group: 'base', unit: '1把', avoidable: false, color: '#f3c669', accent: '#b87a1e' },
+  { id: 'huasheng', name: '花生', group: 'base', unit: '1勺', avoidable: true, color: '#d48d53', accent: '#8c4b1e' },
+  { id: 'suandoujiao', name: '酸豆角', group: 'base', unit: '1勺', avoidable: false, color: '#7ea147', accent: '#486320' },
+  // 点单加菜
+  { id: 'luosirou', name: '螺蛳肉', group: 'extra', unit: '1勺', avoidable: false, color: '#7b5842', accent: '#462e20' },
+  { id: 'zhujiao', name: '猪脚', group: 'extra', unit: '1只', avoidable: false, color: '#c86a3a', accent: '#7c3312' },
+  { id: 'yazhang', name: '鸭掌', group: 'extra', unit: '1只', avoidable: false, color: '#d98a4e', accent: '#8e4a18' },
+  { id: 'qingcai', name: '青菜', group: 'extra', unit: '1把', avoidable: false, color: '#4ea854', accent: '#236629' },
+  { id: 'ludan', name: '卤蛋', group: 'extra', unit: '1颗', avoidable: false, color: '#b86d37', accent: '#6b3714' },
+  // 佐料与辣油
+  { id: 'cong', name: '葱花', group: 'finish', unit: '1撮', avoidable: true, color: '#53b85b', accent: '#1e6e26' },
+  { id: 'xiangcai', name: '香菜', group: 'finish', unit: '1撮', avoidable: true, color: '#2fa872', accent: '#125c3b' },
+  { id: 'chili', name: '辣椒油', group: 'finish', unit: '1勺', avoidable: false, isChili: true, color: '#e03526', accent: '#8f1208' },
+];
+
+export const INGREDIENT_MAP = Object.fromEntries(INGREDIENTS.map((item) => [item.id, item]));
+export const BASE_INGREDIENTS = INGREDIENTS.filter((i) => i.group === 'base');
+export const EXTRA_INGREDIENTS = INGREDIENTS.filter((i) => i.group === 'extra');
+export const FINISH_INGREDIENTS = INGREDIENTS.filter((i) => i.group === 'finish');
+
+export const DEFAULT_LEVELS = [
+  {
+    level: 1,
+    title: '街角初开张',
+    duration: 75,
+    spawnInterval: 9.0,
+    patience: 38,
+    cookDuration: 4.2,
+    boilWindow: 6.0,
+    maxExtras: 1,
+    basePool: ['suansun', 'muer', 'fuzhu', 'huasheng'],
+    avoidPool: ['cong', 'xiangcai', 'suansun'],
+    maxAvoid: 1,
+  },
+  {
+    level: 2,
+    title: '午市客如云',
+    duration: 80,
+    spawnInterval: 7.5,
+    patience: 34,
+    cookDuration: 4.0,
+    boilWindow: 5.4,
+    maxExtras: 2,
+    basePool: ['suansun', 'muer', 'fuzhu', 'huasheng', 'suandoujiao'],
+    avoidPool: ['cong', 'xiangcai', 'suansun', 'huasheng', 'muer'],
+    maxAvoid: 1,
+  },
+  {
+    level: 3,
+    title: '夜市爆单潮',
+    duration: 85,
+    spawnInterval: 6.4,
+    patience: 30,
+    cookDuration: 3.8,
+    boilWindow: 4.8,
+    maxExtras: 2,
+    basePool: ['suansun', 'muer', 'fuzhu', 'huasheng', 'suandoujiao'],
+    avoidPool: ['cong', 'xiangcai', 'suansun', 'huasheng', 'muer'],
+    maxAvoid: 2,
+  },
+  {
+    level: 4,
+    title: '柳州老字号',
+    duration: 90,
+    spawnInterval: 5.6,
+    patience: 27,
+    cookDuration: 3.6,
+    boilWindow: 4.4,
+    maxExtras: 2,
+    basePool: ['suansun', 'muer', 'fuzhu', 'huasheng', 'suandoujiao'],
+    avoidPool: ['cong', 'xiangcai', 'suansun', 'huasheng', 'muer'],
+    maxAvoid: 2,
+  },
+];
+
+const PATRON_NAMES = ['阿明', '阿珍', '阿强', '小红', '阿婆', '小宇', '芳姐', '大勇'];
+const PATRON_COLORS = ['#f08c54', '#e0667b', '#5b9bd5', '#76b569', '#a67cc7', '#e5a93c'];
+
+function pick(list, rng) {
+  return list[Math.floor(rng() * list.length) % list.length];
+}
+
+function createPot(index, unlocked) {
+  return {
+    id: index,
+    unlocked,
+    stage: 'empty', // empty | broth | seasoning | cooking | boiling | burnt | spoiled
+    subStep: 'base', // base | extra | finish
+    targetCustomerId: null,
+    order: null,
+    added: [],
+    counts: {},
+    chiliSpoons: 0,
+    cookTimer: 0,
+    cookDuration: 4.2,
+    boilTimer: 0,
+    boilWindow: 6.0,
+    burntResetTimer: 0,
+    spoilReason: null,
+    spoiledItem: null,
+    flashTimer: 0,
+    lastAddedId: null,
+  };
+}
+
+function resetPot(pot) {
+  pot.stage = 'empty';
+  pot.subStep = 'base';
+  pot.targetCustomerId = null;
+  pot.order = null;
+  pot.added = [];
+  pot.counts = {};
+  pot.chiliSpoons = 0;
+  pot.cookTimer = 0;
+  pot.boilTimer = 0;
+  pot.burntResetTimer = 0;
+  pot.spoilReason = null;
+  pot.spoiledItem = null;
+  pot.lastAddedId = null;
+}
+
+export function matchesOrder(pot, order) {
+  if (!pot || !order) return false;
+  if (pot.stage === 'spoiled' || pot.stage === 'burnt') return false;
+  for (const avoidId of order.avoid) {
+    if (pot.added.includes(avoidId)) return false;
+  }
+  if (pot.chiliSpoons !== order.spice) return false;
+  for (const req of order.baseRequired) {
+    if (!pot.added.includes(req)) return false;
+  }
+  for (const req of order.extras) {
+    if (!pot.added.includes(req)) return false;
+  }
+  for (const req of order.garnishRequired) {
+    if (!pot.added.includes(req)) return false;
+  }
+  for (const id of pot.added) {
+    const info = INGREDIENT_MAP[id];
+    if (info && info.group === 'extra' && !order.extras.includes(id)) return false;
+  }
+  return true;
+}
+
+export function getLevelConfig(level, customLevels) {
+  const list = Array.isArray(customLevels) && customLevels.length ? customLevels : DEFAULT_LEVELS;
+  if (level <= list.length) return list[Math.max(0, level - 1)];
+  const last = list[list.length - 1];
+  const extraLvl = level - list.length;
+  return {
+    ...last,
+    level,
+    title: '柳州金牌店·第' + level + '关',
+    duration: last.duration,
+    spawnInterval: Math.max(4.4, +(last.spawnInterval - extraLvl * 0.3).toFixed(2)),
+    patience: Math.max(22, last.patience - extraLvl),
+    cookDuration: Math.max(3.2, +(last.cookDuration - extraLvl * 0.1).toFixed(2)),
+    boilWindow: Math.max(3.8, +(last.boilWindow - extraLvl * 0.15).toFixed(2)),
+  };
+}
+
+export function createKitchen(options = {}) {
+  let rng = typeof options.rng === 'function' ? options.rng : Math.random;
+  let levels = options.levels || DEFAULT_LEVELS;
+
+  const state = {
+    phase: 'playing', // playing | settlement
+    level: 1,
+    levelTitle: '',
+    coins: 0,
+    shiftStartCoins: 0,
+    shiftSpentOnPots: 0,
+    bestRevenue: 0,
+    potsUnlocked: INITIAL_POTS,
+    pots: Array.from({ length: MAX_POTS }, (_, i) => createPot(i, i < INITIAL_POTS)),
+    selectedPotId: 0,
+    customers: [],
+    selectedCustomerId: null,
+    nextCustomerId: 1,
+    timeLeft: 75,
+    duration: 75,
+    spawnTimer: 0,
+    levelRevenue: 0,
+    levelLoss: 0,
+    servedCount: 0,
+    trashCount: 0,
+    burntCount: 0,
+    angryLeaves: 0,
+    failedCount: 0,
+    consecutiveFails: 0,
+    ledger: [], // 逐单明细：{ type: 'serve'|'trash'|'burn'|'leave', amount, customerId, potId }
+    settlement: null,
+    notice: '选中1号锅，按顺序：加汤水 → 加米粉 → 配料 → 开火煮',
+    noticeTone: 'info', // info | good | warn | bad
+    noticeTimer: 0,
+    popups: [], // { text, color, potId, t }
+  };
+
+  function setNotice(text, tone = 'info', duration = 2.4) {
+    state.notice = text;
+    state.noticeTone = tone;
+    state.noticeTimer = duration;
+  }
+
+  function pushPopup(text, color, potId = state.selectedPotId) {
+    if (state.popups.length >= 16) state.popups.shift();
+    state.popups.push({ text, color, potId, t: 0 });
+  }
+
+  function recomputeCoins() {
+    state.coins = Math.max(0, state.shiftStartCoins + state.levelRevenue - state.levelLoss - state.shiftSpentOnPots);
+  }
+
+  function currentConfig() {
+    return getLevelConfig(state.level, levels);
+  }
+
+  function nextPotPrice() {
+    if (state.potsUnlocked >= MAX_POTS) return null;
+    return POT_PRICES[state.potsUnlocked];
+  }
+
+  function createOrder(cfg) {
+    const spice = (Math.floor(rng() * 3) % 3) + 1; // 1 | 2 | 3
+    const avoidCount = cfg.maxAvoid >= 2 && rng() < 0.38 ? 2 : 1;
+    const avoid = [];
+    const pool = [...cfg.avoidPool];
+    for (let i = 0; i < avoidCount && pool.length; i++) {
+      const idx = Math.floor(rng() * pool.length) % pool.length;
+      avoid.push(pool.splice(idx, 1)[0]);
+    }
+    const baseRequired = cfg.basePool.filter((id) => !avoid.includes(id));
+    const garnishRequired = ['cong', 'xiangcai'].filter((id) => !avoid.includes(id));
+
+    const extraCount = cfg.maxExtras >= 2 && rng() < 0.45 ? 2 : 1;
+    const extraPool = EXTRA_INGREDIENTS.map((i) => i.id);
+    const extras = [];
+    for (let i = 0; i < extraCount && extraPool.length; i++) {
+      const idx = Math.floor(rng() * extraPool.length) % extraPool.length;
+      extras.push(extraPool.splice(idx, 1)[0]);
+    }
+
+    const reward = BASE_PRICE + extras.length * EXTRA_BONUS + (spice - 1) * 2;
+    return {
+      spice,
+      avoid,
+      baseRequired,
+      extras,
+      garnishRequired,
+      reward,
+    };
+  }
+
+  function spawnCustomer(customOrder = null) {
+    if (state.phase !== 'playing') return null;
+    if (state.customers.length >= MAX_QUEUE) return null;
+    const cfg = currentConfig();
+    const id = state.nextCustomerId++;
+    const order = customOrder || createOrder(cfg);
+    const customer = {
+      id,
+      name: PATRON_NAMES[(id - 1) % PATRON_NAMES.length],
+      avatarColor: PATRON_COLORS[(id - 1) % PATRON_COLORS.length],
+      patience: cfg.patience,
+      maxPatience: cfg.patience,
+      order,
+    };
+    state.customers.push(customer);
+    if (state.selectedCustomerId === null) state.selectedCustomerId = customer.id;
+    return customer;
+  }
+
+  function getCustomer(customerId) {
+    return state.customers.find((c) => c.id === customerId) || null;
+  }
+
+  function getActiveOrder(potId = state.selectedPotId) {
+    const pot = state.pots[potId];
+    if (pot && pot.order) return pot.order;
+    const focused = getCustomer(state.selectedCustomerId) || state.customers[0];
+    return focused ? focused.order : null;
+  }
+
+  function startLevel(levelNumber = state.level) {
+    state.level = Math.max(1, levelNumber);
+    const cfg = currentConfig();
+    state.phase = 'playing';
+    state.levelTitle = cfg.title;
+    state.shiftStartCoins = state.coins;
+    state.shiftSpentOnPots = 0;
+    state.levelRevenue = 0;
+    state.levelLoss = 0;
+    state.servedCount = 0;
+    state.trashCount = 0;
+    state.burntCount = 0;
+    state.angryLeaves = 0;
+    state.failedCount = 0;
+    state.consecutiveFails = 0;
+    state.ledger = [];
+    state.settlement = null;
+    state.duration = cfg.duration;
+    state.timeLeft = cfg.duration;
+    state.spawnTimer = cfg.spawnInterval * 0.65;
+    state.customers = [];
+    state.selectedCustomerId = null;
+    state.nextCustomerId = 1;
+    state.popups = [];
+    for (let i = 0; i < MAX_POTS; i++) {
+      state.pots[i].unlocked = i < state.potsUnlocked;
+      resetPot(state.pots[i]);
+    }
+    state.selectedPotId = 0;
+    spawnCustomer();
+    setNotice('第' + state.level + '关开张！先点「加汤水」再「加米粉」', 'info', 3);
+  }
+
+  function finishLevel(endReason = 'time_up') {
+    if (state.phase === 'settlement') return state.settlement;
+    recomputeCoins();
+    state.phase = 'settlement';
+    const net = state.levelRevenue - state.levelLoss;
+    const totalAttempts = state.servedCount + state.failedCount;
+    const accuracy = totalAttempts === 0 ? 100 : Math.round((state.servedCount / totalAttempts) * 100);
+    if (state.levelRevenue > state.bestRevenue) state.bestRevenue = state.levelRevenue;
+    state.settlement = {
+      level: state.level,
+      title: state.levelTitle,
+      endReason,
+      revenue: state.levelRevenue,
+      loss: state.levelLoss,
+      net,
+      servedCount: state.servedCount,
+      trashCount: state.trashCount,
+      burntCount: state.burntCount,
+      angryLeaves: state.angryLeaves,
+      failedCount: state.failedCount,
+      accuracy,
+      coins: state.coins,
+      potsUnlocked: state.potsUnlocked,
+      nextPotPrice: nextPotPrice(),
+    };
+    setNotice(endReason === 'time_up' ? '打烊结算！净赚 ¥' + net : '连续失误打烊，整理后再战！', net >= 0 ? 'good' : 'warn', 4);
+    return state.settlement;
+  }
+
+  function startNextLevel() {
+    if (state.phase !== 'settlement') return { ok: false, reason: 'not_in_settlement' };
+    const next = state.settlement?.endReason === 'too_many_fails' ? state.level : state.level + 1;
+    startLevel(next);
+    return { ok: true, level: state.level };
+  }
+
+  function selectPot(potId) {
+    const pot = state.pots[potId];
+    if (!pot) return { ok: false, reason: 'invalid_pot' };
+    if (!pot.unlocked) return { ok: false, reason: 'pot_locked' };
+    state.selectedPotId = potId;
+    if (pot.targetCustomerId && getCustomer(pot.targetCustomerId)) {
+      state.selectedCustomerId = pot.targetCustomerId;
+    }
+    return { ok: true, potId };
+  }
+
+  function selectCustomer(customerId) {
+    const c = getCustomer(customerId);
+    if (!c) return { ok: false, reason: 'invalid_customer' };
+    state.selectedCustomerId = customerId;
+    return { ok: true, customerId };
+  }
+
+  function buyPot() {
+    if (state.potsUnlocked >= MAX_POTS) {
+      setNotice('已拥有全部 6 口砂锅！', 'info');
+      return { ok: false, reason: 'max_pots', potsUnlocked: state.potsUnlocked };
+    }
+    const price = POT_PRICES[state.potsUnlocked];
+    if (state.coins < price) {
+      setNotice('金币不足！买第' + (state.potsUnlocked + 1) + '口锅需 ¥' + price, 'warn');
+      return { ok: false, reason: 'insufficient_coins', price, coins: state.coins };
+    }
+    const potIndex = state.potsUnlocked;
+    if (state.phase === 'playing') {
+      state.shiftSpentOnPots += price;
+      recomputeCoins();
+    } else {
+      state.coins -= price;
+    }
+    state.potsUnlocked += 1;
+    state.pots[potIndex].unlocked = true;
+    resetPot(state.pots[potIndex]);
+    if (state.settlement) {
+      state.settlement.coins = state.coins;
+      state.settlement.potsUnlocked = state.potsUnlocked;
+      state.settlement.nextPotPrice = nextPotPrice();
+    }
+    pushPopup('解锁' + (potIndex + 1) + '号锅!', '#ffd166', potIndex);
+    setNotice('购入第 ' + state.potsUnlocked + ' 口砂锅 (-¥' + price + ')', 'good');
+    return { ok: true, potIndex, price, potsUnlocked: state.potsUnlocked, coins: state.coins };
+  }
+
+  function getPotOrFail(potId) {
+    if (state.phase !== 'playing') return { error: { ok: false, reason: 'not_playing' } };
+    const id = potId === undefined ? state.selectedPotId : potId;
+    const pot = state.pots[id];
+    if (!pot || !pot.unlocked) return { error: { ok: false, reason: 'pot_unavailable' } };
+    return { pot };
+  }
+
+  function addWater(potId = state.selectedPotId) {
+    const { pot, error } = getPotOrFail(potId);
+    if (error) return error;
+    if (pot.stage === 'spoiled') {
+      setNotice('这锅做错了，只能丢进垃圾桶！', 'bad');
+      return { ok: false, reason: 'spoiled_must_trash' };
+    }
+    if (pot.stage !== 'empty') {
+      setNotice('这口锅已经加过汤水了', 'warn');
+      return { ok: false, reason: 'order_blocked', expected: pot.stage };
+    }
+    let customer = getCustomer(state.selectedCustomerId) || state.customers[0];
+    if (!customer) customer = spawnCustomer();
+    pot.stage = 'broth';
+    pot.subStep = 'base';
+    pot.targetCustomerId = customer ? customer.id : null;
+    pot.order = customer ? {
+      spice: customer.order.spice,
+      avoid: [...customer.order.avoid],
+      baseRequired: [...customer.order.baseRequired],
+      extras: [...customer.order.extras],
+      garnishRequired: [...customer.order.garnishRequired],
+      reward: customer.order.reward,
+    } : createOrder(currentConfig());
+    pot.flashTimer = 0.25;
+    pushPopup('+螺蛳汤', '#f4c97a', pot.id);
+    setNotice('已加螺蛳汤！下一步：点「加米粉」', 'info');
+    return { ok: true, potId: pot.id, stage: pot.stage, targetCustomerId: pot.targetCustomerId };
+  }
+
+  function addNoodles(potId = state.selectedPotId) {
+    const { pot, error } = getPotOrFail(potId);
+    if (error) return error;
+    if (pot.stage === 'spoiled') {
+      setNotice('这锅做错了，只能丢进垃圾桶！', 'bad');
+      return { ok: false, reason: 'spoiled_must_trash' };
+    }
+    if (pot.stage === 'empty') {
+      setNotice('顺序不对！请先点「加汤水」', 'warn');
+      return { ok: false, reason: 'order_blocked', expected: 'water' };
+    }
+    if (pot.stage !== 'broth') {
+      setNotice('已经加过米粉了，按顺序加配料吧', 'warn');
+      return { ok: false, reason: 'order_blocked', expected: pot.stage };
+    }
+    pot.stage = 'seasoning';
+    pot.subStep = pot.order.baseRequired.length > 0 ? 'base' : (pot.order.extras.length > 0 ? 'extra' : 'finish');
+    pot.flashTimer = 0.25;
+    pushPopup('+米粉', '#fff6e0', pot.id);
+    setNotice('已加米粉！按顺序加「必配底料」', 'info');
+    return { ok: true, potId: pot.id, stage: pot.stage, subStep: pot.subStep };
+  }
+
+  function addIngredient(ingredientId, potId = state.selectedPotId) {
+    const { pot, error } = getPotOrFail(potId);
+    if (error) return error;
+    const item = INGREDIENT_MAP[ingredientId];
+    if (!item) return { ok: false, reason: 'unknown_ingredient' };
+
+    if (pot.stage === 'spoiled') {
+      setNotice('做错的餐只能扔进垃圾桶！', 'bad');
+      return { ok: false, reason: 'spoiled_must_trash' };
+    }
+    if (pot.stage === 'empty') {
+      setNotice('跳步拦截！请先「加汤水」再「加米粉」', 'warn');
+      return { ok: false, reason: 'order_blocked', expected: 'water' };
+    }
+    if (pot.stage === 'broth') {
+      setNotice('跳步拦截！请先「加米粉」再加配料', 'warn');
+      return { ok: false, reason: 'order_blocked', expected: 'noodles' };
+    }
+    if (pot.stage !== 'seasoning') {
+      setNotice('锅正在煮制或已出锅，无法再加料', 'warn');
+      return { ok: false, reason: 'already_cooking', stage: pot.stage };
+    }
+
+    // 忌口判定：订单明确要求「不要 X」，一旦误加立即做错 -> 只能丢垃圾桶
+    if (pot.order.avoid.includes(ingredientId)) {
+      pot.added.push(ingredientId);
+      pot.counts[ingredientId] = (pot.counts[ingredientId] || 0) + 1;
+      pot.lastAddedId = ingredientId;
+      pot.stage = 'spoiled';
+      pot.spoilReason = 'avoided';
+      pot.spoiledItem = ingredientId;
+      pot.flashTimer = 0.4;
+      pushPopup('忌口误加 ' + item.name + '!', '#ff4d4f', pot.id);
+      setNotice('误加忌口「' + item.name + '」！该锅报废，请丢进垃圾桶(-¥' + TRASH_LOSS + ')', 'bad', 3.5);
+      return { ok: false, spoiled: true, reason: 'avoided', item: ingredientId };
+    }
+
+    // 顺序卡控：base -> extra -> finish
+    if (pot.subStep === 'base') {
+      if (item.group !== 'base') {
+        setNotice('顺序不对！请先加完「必配底料」', 'warn');
+        return { ok: false, reason: 'order_blocked', expected: 'base' };
+      }
+      if (pot.added.includes(ingredientId)) {
+        setNotice(item.name + ' 已经加过了', 'info');
+        return { ok: false, reason: 'already_added', item: ingredientId };
+      }
+      pot.added.push(ingredientId);
+      pot.counts[ingredientId] = (pot.counts[ingredientId] || 0) + 1;
+      pot.lastAddedId = ingredientId;
+      pot.flashTimer = 0.2;
+      pushPopup('+' + item.name, '#ffe399', pot.id);
+      const baseDone = pot.order.baseRequired.every((req) => pot.added.includes(req));
+      if (baseDone) {
+        pot.subStep = pot.order.extras.length > 0 ? 'extra' : 'finish';
+        setNotice(pot.subStep === 'extra' ? '必配齐了！接着加顾客点的「加菜」' : '必配齐了！加葱香菜和辣椒油', 'good');
+      }
+      return { ok: true, item: ingredientId, count: pot.counts[ingredientId], subStep: pot.subStep };
+    }
+
+    if (pot.subStep === 'extra') {
+      if (item.group === 'finish') {
+        setNotice('顺序不对！请先加顾客点的配菜', 'warn');
+        return { ok: false, reason: 'order_blocked', expected: 'extra' };
+      }
+      if (item.group === 'base') {
+        if (pot.added.includes(ingredientId)) return { ok: false, reason: 'already_added', item: ingredientId };
+        pot.added.push(ingredientId);
+        pot.counts[ingredientId] = (pot.counts[ingredientId] || 0) + 1;
+        pot.lastAddedId = ingredientId;
+        pushPopup('+' + item.name, '#ffe399', pot.id);
+        return { ok: true, item: ingredientId, count: pot.counts[ingredientId], subStep: pot.subStep };
+      }
+      if (!pot.order.extras.includes(ingredientId)) {
+        pot.added.push(ingredientId);
+        pot.counts[ingredientId] = (pot.counts[ingredientId] || 0) + 1;
+        pot.lastAddedId = ingredientId;
+        pot.stage = 'spoiled';
+        pot.spoilReason = 'wrong_extra';
+        pot.spoiledItem = ingredientId;
+        pot.flashTimer = 0.4;
+        pushPopup('加错 ' + item.name + '!', '#ff4d4f', pot.id);
+        setNotice('顾客没点「' + item.name + '」！做错了，请丢进垃圾桶(-¥' + TRASH_LOSS + ')', 'bad', 3.5);
+        return { ok: false, spoiled: true, reason: 'wrong_extra', item: ingredientId };
+      }
+      if (pot.added.includes(ingredientId)) {
+        setNotice(item.name + ' 已经加过了', 'info');
+        return { ok: false, reason: 'already_added', item: ingredientId };
+      }
+      pot.added.push(ingredientId);
+      pot.counts[ingredientId] = (pot.counts[ingredientId] || 0) + 1;
+      pot.lastAddedId = ingredientId;
+      pot.flashTimer = 0.2;
+      pushPopup('+' + item.name, '#ffbe76', pot.id);
+      const extraDone = pot.order.extras.every((req) => pot.added.includes(req));
+      if (extraDone) {
+        pot.subStep = 'finish';
+        setNotice('加菜齐了！加佐料和 ' + SPICE_SHORT[pot.order.spice] + '，然后点「开火煮」', 'good');
+      }
+      return { ok: true, item: ingredientId, count: pot.counts[ingredientId], subStep: pot.subStep };
+    }
+
+    // subStep === 'finish'
+    if (ingredientId === 'chili') {
+      pot.chiliSpoons += 1;
+      pot.counts.chili = pot.chiliSpoons;
+      pot.lastAddedId = 'chili';
+      pot.flashTimer = 0.22;
+      if (pot.chiliSpoons > pot.order.spice) {
+        pot.stage = 'spoiled';
+        pot.spoilReason = 'wrong_spice';
+        pot.spoiledItem = 'chili';
+        pushPopup('辣过头(' + pot.chiliSpoons + '勺)!', '#ff4d4f', pot.id);
+        setNotice('辣度超标！订单要' + SPICE_SHORT[pot.order.spice] + '，只能丢进垃圾桶', 'bad', 3.5);
+        return { ok: false, spoiled: true, reason: 'wrong_spice', spoons: pot.chiliSpoons, expected: pot.order.spice };
+      }
+      pushPopup('辣油 ' + pot.chiliSpoons + '/' + pot.order.spice + '勺', '#ff6b57', pot.id);
+      if (pot.chiliSpoons === pot.order.spice && pot.order.garnishRequired.every((g) => pot.added.includes(g))) {
+        setNotice('配料完成！点「开火煮」开始熬煮', 'good');
+      }
+      return { ok: true, item: 'chili', chiliSpoons: pot.chiliSpoons, expected: pot.order.spice };
+    }
+
+    if (item.group === 'finish') {
+      if (pot.added.includes(ingredientId)) {
+        setNotice(item.name + ' 已经加过了', 'info');
+        return { ok: false, reason: 'already_added', item: ingredientId };
+      }
+      pot.added.push(ingredientId);
+      pot.counts[ingredientId] = (pot.counts[ingredientId] || 0) + 1;
+      pot.lastAddedId = ingredientId;
+      pot.flashTimer = 0.2;
+      pushPopup('+' + item.name, '#7bed9f', pot.id);
+      if (pot.chiliSpoons === pot.order.spice && pot.order.garnishRequired.every((g) => pot.added.includes(g))) {
+        setNotice('配料完成！点「开火煮」开始熬煮', 'good');
+      }
+      return { ok: true, item: ingredientId, count: pot.counts[ingredientId], subStep: pot.subStep };
+    }
+
+    if (item.group === 'extra' && !pot.order.extras.includes(ingredientId)) {
+      pot.added.push(ingredientId);
+      pot.counts[ingredientId] = (pot.counts[ingredientId] || 0) + 1;
+      pot.stage = 'spoiled';
+      pot.spoilReason = 'wrong_extra';
+      pot.spoiledItem = ingredientId;
+      pushPopup('加错 ' + item.name + '!', '#ff4d4f', pot.id);
+      setNotice('多加了不需要的「' + item.name + '」！只能丢进垃圾桶', 'bad', 3.5);
+      return { ok: false, spoiled: true, reason: 'wrong_extra', item: ingredientId };
+    }
+
+    return { ok: false, reason: 'already_added', item: ingredientId };
+  }
+
+  function startCook(potId = state.selectedPotId) {
+    const { pot, error } = getPotOrFail(potId);
+    if (error) return error;
+    if (pot.stage === 'spoiled') {
+      setNotice('这锅做错了，不能煮，请丢进垃圾桶！', 'bad');
+      return { ok: false, reason: 'spoiled_must_trash' };
+    }
+    if (pot.stage !== 'seasoning') {
+      const expected = pot.stage === 'empty' ? 'water' : pot.stage === 'broth' ? 'noodles' : pot.stage;
+      setNotice(pot.stage === 'empty' ? '请先加汤水和米粉！' : '请先加米粉和配料！', 'warn');
+      return { ok: false, reason: 'order_blocked', expected };
+    }
+    if (pot.subStep !== 'finish') {
+      setNotice(pot.subStep === 'base' ? '还有必配底料没加完！' : '还有顾客点的加菜没加！', 'warn');
+      return { ok: false, reason: 'order_blocked', expected: pot.subStep };
+    }
+    const missingGarnish = pot.order.garnishRequired.filter((g) => !pot.added.includes(g));
+    if (missingGarnish.length > 0) {
+      const names = missingGarnish.map((g) => INGREDIENT_MAP[g].name).join('、');
+      setNotice('还缺佐料：' + names, 'warn');
+      return { ok: false, reason: 'order_blocked', expected: 'garnish', missing: missingGarnish };
+    }
+    if (pot.chiliSpoons === 0) {
+      setNotice('请先加辣椒油（' + SPICE_SHORT[pot.order.spice] + '）！', 'warn');
+      return { ok: false, reason: 'order_blocked', expected: 'chili' };
+    }
+    if (pot.chiliSpoons !== pot.order.spice) {
+      pot.stage = 'spoiled';
+      pot.spoilReason = 'wrong_spice';
+      pot.spoiledItem = 'chili';
+      pushPopup('辣度不对!', '#ff4d4f', pot.id);
+      setNotice('辣度错了！订单要' + pot.order.spice + '勺，你加了' + pot.chiliSpoons + '勺，请丢垃圾桶', 'bad', 3.5);
+      return { ok: false, spoiled: true, reason: 'wrong_spice', spoons: pot.chiliSpoons, expected: pot.order.spice };
+    }
+    const cfg = currentConfig();
+    pot.stage = 'cooking';
+    pot.cookTimer = 0;
+    pot.cookDuration = cfg.cookDuration;
+    pot.boilWindow = cfg.boilWindow;
+    pot.boilTimer = cfg.boilWindow;
+    pushPopup('开火猛煮!', '#ff9f43', pot.id);
+    setNotice((pot.id + 1) + '号锅开煮！沸腾后趁热交付', 'info');
+    return { ok: true, potId: pot.id, cookDuration: pot.cookDuration, boilWindow: pot.boilWindow };
+  }
+
+  function servePot(potId = state.selectedPotId, customerId = null) {
+    const { pot, error } = getPotOrFail(potId);
+    if (error) return error;
+    if (pot.stage === 'spoiled') {
+      setNotice('做错的餐不能卖给顾客！只能扔进垃圾桶', 'bad');
+      return { ok: false, reason: 'spoiled_must_trash' };
+    }
+    if (pot.stage === 'burnt') {
+      setNotice('糊锅了不能卖！等清理或丢垃圾桶', 'bad');
+      return { ok: false, reason: 'burnt' };
+    }
+    if (pot.stage !== 'boiling') {
+      setNotice(pot.stage === 'cooking' ? '还没煮沸，再等一下！' : '还没煮熟，不能交付', 'warn');
+      return { ok: false, reason: 'not_boiling', stage: pot.stage };
+    }
+
+    let customer = null;
+    if (customerId !== null) {
+      customer = getCustomer(customerId);
+    } else {
+      const bound = getCustomer(pot.targetCustomerId);
+      if (bound && matchesOrder(pot, bound.order)) {
+        customer = bound;
+      } else {
+        customer = state.customers.find((c) => matchesOrder(pot, c.order)) || bound || state.customers[0] || null;
+      }
+    }
+
+    if (!customer) {
+      setNotice('当前没有等待的顾客，可先丢垃圾桶清理', 'warn');
+      return { ok: false, reason: 'no_customer' };
+    }
+    if (!matchesOrder(pot, customer.order)) {
+      setNotice('口味与' + customer.name + '的订单不符！不能强行交付', 'bad');
+      return { ok: false, reason: 'order_mismatch', customerId: customer.id };
+    }
+
+    const speedBonus = customer.patience >= customer.maxPatience * 0.6 ? SPEED_BONUS : 0;
+    const earned = customer.order.reward + speedBonus;
+    state.levelRevenue += earned;
+    state.servedCount += 1;
+    state.consecutiveFails = 0;
+    state.ledger.push({ type: 'serve', amount: earned, customerId: customer.id, potId: pot.id });
+    recomputeCoins();
+
+    state.customers = state.customers.filter((c) => c.id !== customer.id);
+    resetPot(pot);
+    if (state.selectedCustomerId === customer.id) {
+      state.selectedCustomerId = state.customers[0] ? state.customers[0].id : null;
+    }
+    if (state.customers.length === 0) {
+      state.spawnTimer = Math.min(state.spawnTimer, 0.7);
+    }
+
+    pushPopup('+¥' + earned + (speedBonus ? ' 闪电出餐!' : ''), '#2ed573', pot.id);
+    setNotice('交付给 ' + customer.name + ' 成功！+¥' + earned, 'good');
+    return { ok: true, earned, speedBonus, customerId: customer.id, coins: state.coins };
+  }
+
+  function trashPot(potId = state.selectedPotId) {
+    const { pot, error } = getPotOrFail(potId);
+    if (error) return error;
+    if (pot.stage === 'empty') {
+      setNotice('这口锅本来就是空的', 'info');
+      return { ok: false, reason: 'already_empty' };
+    }
+    if (pot.stage === 'burnt') {
+      resetPot(pot);
+      pushPopup('清理糊锅', '#a4b0be', pot.id);
+      setNotice('已清理糊锅，可重新开煮', 'info');
+      return { ok: true, loss: 0, clearedBurnt: true, coins: state.coins };
+    }
+    state.trashCount += 1;
+    state.failedCount += 1;
+    state.consecutiveFails += 1;
+    state.levelLoss += TRASH_LOSS;
+    state.ledger.push({ type: 'trash', amount: -TRASH_LOSS, potId: pot.id, reason: pot.spoilReason || 'discard' });
+    recomputeCoins();
+    resetPot(pot);
+    pushPopup('丢垃圾桶 -¥' + TRASH_LOSS, '#ff6b81', pot.id);
+    setNotice('已丢进垃圾桶，损失 ¥' + TRASH_LOSS, 'warn');
+    if (state.consecutiveFails >= MAX_CONSECUTIVE_FAILS) {
+      finishLevel('too_many_fails');
+    }
+    return { ok: true, loss: TRASH_LOSS, coins: state.coins };
+  }
+
+  function tick(rawDt) {
+    const dt = Math.max(0, Math.min(0.25, rawDt));
+    if (state.noticeTimer > 0) state.noticeTimer = Math.max(0, state.noticeTimer - dt);
+    for (let i = state.popups.length - 1; i >= 0; i--) {
+      state.popups[i].t += dt;
+      if (state.popups[i].t >= 1.1) state.popups.splice(i, 1);
+    }
+
+    if (state.phase !== 'playing') return;
+
+    state.timeLeft = Math.max(0, state.timeLeft - dt);
+
+    // 更新砂锅煮制 / 沸腾黄金窗口 / 糊锅复位
+    for (const pot of state.pots) {
+      if (pot.flashTimer > 0) pot.flashTimer = Math.max(0, pot.flashTimer - dt);
+      if (!pot.unlocked) continue;
+      if (pot.stage === 'cooking') {
+        pot.cookTimer += dt;
+        if (pot.cookTimer >= pot.cookDuration) {
+          pot.stage = 'boiling';
+          pot.boilTimer = pot.boilWindow;
+          pushPopup('沸腾了! 快出锅!', '#ffd166', pot.id);
+          setNotice((pot.id + 1) + '号锅沸腾了！趁热交付给顾客！', 'good');
+        }
+      } else if (pot.stage === 'boiling') {
+        pot.boilTimer -= dt;
+        if (pot.boilTimer <= 0) {
+          pot.stage = 'burnt';
+          pot.boilTimer = 0;
+          pot.burntResetTimer = BURNT_RESET_DELAY;
+          state.burntCount += 1;
+          state.failedCount += 1;
+          state.consecutiveFails += 1;
+          state.levelLoss += BURN_LOSS;
+          state.ledger.push({ type: 'burn', amount: -BURN_LOSS, potId: pot.id });
+          recomputeCoins();
+          pushPopup('糊锅了! -¥' + BURN_LOSS, '#ff4757', pot.id);
+          setNotice((pot.id + 1) + '号锅煮过头糊锅了！损失 ¥' + BURN_LOSS, 'bad', 3);
+        }
+      } else if (pot.stage === 'burnt') {
+        pot.burntResetTimer -= dt;
+        if (pot.burntResetTimer <= 0) {
+          resetPot(pot);
+        }
+      }
+    }
+
+    // 更新顾客耐心与离店
+    for (let i = state.customers.length - 1; i >= 0; i--) {
+      const c = state.customers[i];
+      c.patience -= dt;
+      if (c.patience <= 0) {
+        state.customers.splice(i, 1);
+        state.angryLeaves += 1;
+        state.failedCount += 1;
+        state.consecutiveFails += 1;
+        state.ledger.push({ type: 'leave', amount: 0, customerId: c.id });
+        setNotice(c.name + ' 等不及气走了！', 'bad');
+        if (state.selectedCustomerId === c.id) {
+          state.selectedCustomerId = state.customers[0] ? state.customers[0].id : null;
+        }
+      }
+    }
+
+    // 顾客随机来客（队列满时停止来客）
+    const cfg = currentConfig();
+    if (state.customers.length < MAX_QUEUE) {
+      state.spawnTimer -= dt;
+      if (state.spawnTimer <= 0) {
+        spawnCustomer();
+        state.spawnTimer = cfg.spawnInterval * (0.85 + rng() * 0.3);
+      }
+    }
+
+    // 结束条件：营业时间到 OR 连续失败达上限
+    if (state.consecutiveFails >= MAX_CONSECUTIVE_FAILS) {
+      finishLevel('too_many_fails');
+    } else if (state.timeLeft <= 0) {
+      finishLevel('time_up');
+    }
+  }
+
+  function getIngredientStatus(ingredientId, potId = state.selectedPotId) {
+    const pot = state.pots[potId];
+    const order = getActiveOrder(potId);
+    const info = INGREDIENT_MAP[ingredientId];
+    const avoided = Boolean(order && order.avoid.includes(ingredientId));
+    const added = Boolean(pot && pot.added.includes(ingredientId));
+    const count = pot ? (pot.counts[ingredientId] || 0) : 0;
+
+    let needed = false;
+    if (order && !avoided && pot && pot.stage === 'seasoning') {
+      if (pot.subStep === 'base' && order.baseRequired.includes(ingredientId) && !added) needed = true;
+      else if (pot.subStep === 'extra' && order.extras.includes(ingredientId) && !added) needed = true;
+      else if (pot.subStep === 'finish') {
+        if (ingredientId === 'chili' && pot.chiliSpoons < order.spice) needed = true;
+        if (order.garnishRequired.includes(ingredientId) && !added) needed = true;
+      }
+    } else if (order && !avoided && (!pot || pot.stage === 'empty' || pot.stage === 'broth')) {
+      if (order.extras.includes(ingredientId)) needed = true;
+    }
+
+    return {
+      id: ingredientId,
+      avoided,
+      added,
+      count,
+      needed,
+      isChili: Boolean(info?.isChili),
+      targetSpice: order ? order.spice : 0,
+      chiliSpoons: pot ? pot.chiliSpoons : 0,
+    };
+  }
+
+  function snapshot() {
+    return {
+      coins: state.coins,
+      potsUnlocked: state.potsUnlocked,
+      level: state.level,
+      bestRevenue: state.bestRevenue,
+    };
+  }
+
+  function restore(data) {
+    if (!data || typeof data !== 'object') throw new Error('无效云存档');
+    if (!Number.isSafeInteger(data.coins) || data.coins < 0) throw new Error('无效金币');
+    if (!Number.isSafeInteger(data.potsUnlocked) || data.potsUnlocked < INITIAL_POTS || data.potsUnlocked > MAX_POTS) {
+      throw new Error('无效锅数');
+    }
+    if (!Number.isSafeInteger(data.level) || data.level < 1) throw new Error('无效关卡');
+    if (data.coins > state.coins) {
+      state.coins = data.coins;
+      if (state.phase === 'playing' && state.levelRevenue === 0 && state.levelLoss === 0) {
+        state.shiftStartCoins = data.coins;
+      }
+    }
+    if (data.potsUnlocked > state.potsUnlocked) {
+      state.potsUnlocked = data.potsUnlocked;
+      for (let i = 0; i < state.potsUnlocked; i++) state.pots[i].unlocked = true;
+    }
+    if (data.bestRevenue && Number.isSafeInteger(data.bestRevenue) && data.bestRevenue > state.bestRevenue) {
+      state.bestRevenue = data.bestRevenue;
+    }
+  }
+
+  function setLevels(customLevels) {
+    if (Array.isArray(customLevels) && customLevels.length) levels = customLevels;
+  }
+
+  startLevel(1);
+
+  return {
+    state,
+    startLevel,
+    startNextLevel,
+    finishLevel,
+    selectPot,
+    selectCustomer,
+    buyPot,
+    addWater,
+    addNoodles,
+    addIngredient,
+    startCook,
+    servePot,
+    trashPot,
+    spawnCustomer,
+    tick,
+    getActiveOrder,
+    getIngredientStatus,
+    nextPotPrice,
+    snapshot,
+    restore,
+    setLevels,
+  };
+}

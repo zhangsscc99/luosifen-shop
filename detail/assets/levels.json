@@ -1,0 +1,56 @@
+{
+  "levels": [
+    {
+      "level": 1,
+      "title": "街角初开张",
+      "duration": 75,
+      "spawnInterval": 9.0,
+      "patience": 38,
+      "cookDuration": 4.2,
+      "boilWindow": 6.0,
+      "maxExtras": 1,
+      "basePool": ["suansun", "muer", "fuzhu", "huasheng"],
+      "avoidPool": ["cong", "xiangcai", "suansun"],
+      "maxAvoid": 1
+    },
+    {
+      "level": 2,
+      "title": "午市客如云",
+      "duration": 80,
+      "spawnInterval": 7.5,
+      "patience": 34,
+      "cookDuration": 4.0,
+      "boilWindow": 5.4,
+      "maxExtras": 2,
+      "basePool": ["suansun", "muer", "fuzhu", "huasheng", "suandoujiao"],
+      "avoidPool": ["cong", "xiangcai", "suansun", "huasheng", "muer"],
+      "maxAvoid": 1
+    },
+    {
+      "level": 3,
+      "title": "夜市爆单潮",
+      "duration": 85,
+      "spawnInterval": 6.4,
+      "patience": 30,
+      "cookDuration": 3.8,
+      "boilWindow": 4.8,
+      "maxExtras": 2,
+      "basePool": ["suansun", "muer", "fuzhu", "huasheng", "suandoujiao"],
+      "avoidPool": ["cong", "xiangcai", "suansun", "huasheng", "muer"],
+      "maxAvoid": 2
+    },
+    {
+      "level": 4,
+      "title": "柳州老字号",
+      "duration": 90,
+      "spawnInterval": 5.6,
+      "patience": 27,
+      "cookDuration": 3.6,
+      "boilWindow": 4.4,
+      "maxExtras": 2,
+      "basePool": ["suansun", "muer", "fuzhu", "huasheng", "suandoujiao"],
+      "avoidPool": ["cong", "xiangcai", "suansun", "huasheng", "muer"],
+      "maxAvoid": 2
+    }
+  ]
+}

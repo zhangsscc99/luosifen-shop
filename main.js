@@ -1,16 +1,18 @@
 /// <reference path="./.dy/dy.d.ts" />
-// 螺蛳粉小店：按互动内容容器规范（container.md）做的双场景 Canvas 2D 参考模板：
-//   - Feed 页（scenes/feed.js）和详情页（scenes/detail.js）是同一个互动内容实例，共用画布和计分
-//   - Feed 首屏上报后预加载详情分包，切到详情才读取关卡并挂载
-//   - 生命周期只用 dy.onLifecycleChange：注册时同步拿到当前场景，之后切页、切后台、回前台都走它；还没收到场景（null）时按 Feed 处理
-//   - 布局按 dy.getSafeArea() 的快照：在 safeArea 里、避开 avoidAreas；dy.onSafeAreaChange 到了就重排。没有快照时用保守留边
-//   - 同步初始化时先拿 dy.deferFeedReady() 的 ready，首个场景画出来、点按接好后调用它，标记 SDK 首屏就绪
-//   - 此模板使用宿主的详情跳转按钮，布局为它留出位置
-// 通过全局 dy 使用已接入的能力（接口见 .dy/dy.d.ts）；文字绘制在画布上，中文字体随包提供（fonts/）。
+// 《螺蛳粉小店》双场景 Canvas 2D 主入口（遵循抖音小站容器规范 container.md）：
+//   - Feed 页（scenes/feed.js）与详情页（scenes/detail.js）独立文件，共用画布与 kitchen 进度
+//   - Feed 首屏上报后预加载详情分包；生命周期仅使用 dy.onLifecycleChange
+//   - 布局按 dy.getSafeArea() / dy.watchSafeArea() 的安全区快照，缺快照时用保守留边
+//   - 同步调用 dy.deferFeedReady() 并在首屏画好、点按可用后调用 ready()
+//   - dev-only 浏览器入口：URL 带 ?scene=detail 或 #detail 时直达详情页；无参数时行为与容器一致
 
-import { createBestScore } from './cloud-progress.js';
-import { createLayerCache } from './layer-cache.js';
+import { createCloudProgress } from './cloud-progress.js';
+import { createKitchen } from './kitchen.js';
+import { FALLBACK_FEED, FALLBACK_DETAIL, MIN_HIT } from './layout.js';
 import { pointerToCanvasUV } from './pointer-coordinates.js';
+import { THEME } from './renderer.js';
+import { safeBox } from './safe-box.js';
+import { singleTap } from './tap.js';
 import { createScene as createFeedScene } from './scenes/feed.js';
 
 const ready = dy.deferFeedReady();
@@ -18,11 +20,8 @@ const ready = dy.deferFeedReady();
 const TITLE = '螺蛳粉小店';
 const W = 720;
 const H = 1560;
-const MIN_HIT = 88;
-// 没有宿主快照时的保守留边（设计坐标，container.md「安全区」）
-const FALLBACK = { left: 56, top: 196, right: W * 0.8, bottom: H * 0.75 };
 
-// ---------------- 画布和坐标 ----------------
+// ---------------- 画布与坐标 ----------------
 const canvas = document.createElement('canvas');
 document.body.appendChild(canvas);
 const view = { dpr: 0, scale: 1, ox: 0, oy: 0 };
@@ -41,14 +40,14 @@ function applyCanvasSize() {
   return true;
 }
 
-// 先确定主画布尺寸再取 2D 上下文，避免首屏重复重建底层 RenderBuffer。
 applyCanvasSize();
 const ctx = canvas.getContext('2d');
 let snapshot = dy.getSafeArea();
-let box = layoutBox();
-let font = 'sans-serif';
+let wanted = '';
+let activeName = '';
+let box = null;
+let font = '"PingFang SC", "Hiragino Sans GB", sans-serif';
 
-// 逻辑像素（安全区快照）换成设计坐标 720×1560
 function toDesign(x, y) {
   return { x: (x * view.dpr - view.ox) / view.scale, y: (y * view.dpr - view.oy) / view.scale };
 }
@@ -65,47 +64,33 @@ function designRect(rect) {
   return { left: a.x, top: a.y, right: b.x, bottom: b.y };
 }
 
-function usable(rect) {
-  return rect.right - rect.left >= MIN_HIT * 2 && rect.bottom - rect.top >= MIN_HIT * 3;
-}
-
-// layoutBox 是能放按钮和文字的最大矩形：在 safeArea 里，避开每一块 avoidAreas；放不下时为 null
 function layoutBox() {
-  if (!snapshot) return FALLBACK;
-  const safe = designRect(snapshot.safeArea);
-  let candidates = [{ left: Math.max(0, safe.left), top: Math.max(0, safe.top), right: Math.min(W, safe.right), bottom: Math.min(H, safe.bottom) }];
-  snapshot.avoidAreas.forEach(function (raw) {
-    const avoid = designRect(raw);
-    candidates = candidates
-      .flatMap(function (r) {
-        const left = Math.max(r.left, avoid.left);
-        const top = Math.max(r.top, avoid.top);
-        const right = Math.min(r.right, avoid.right);
-        const bottom = Math.min(r.bottom, avoid.bottom);
-        if (left >= right || top >= bottom) return [r];
-        return [
-          { left: r.left, top: r.top, right: left, bottom: r.bottom },
-          { left: right, top: r.top, right: r.right, bottom: r.bottom },
-          { left: r.left, top: r.top, right: r.right, bottom: top },
-          { left: r.left, top: bottom, right: r.right, bottom: r.bottom },
-        ];
-      })
-      .filter(usable);
-  });
-  return candidates.reduce(function (best, r) {
-    return !best || (r.right - r.left) * (r.bottom - r.top) > (best.right - best.left) * (best.bottom - best.top) ? r : best;
-  }, null);
+  if (!snapshot?.safeArea) {
+    const scene = wanted || activeName || fallbackScene;
+    return scene === 'detail' ? FALLBACK_DETAIL : FALLBACK_FEED;
+  }
+  return safeBox(designRect(snapshot.safeArea), (snapshot.avoidAreas || []).map(designRect), W, H);
 }
 
-// ---------------- 共享状态（Feed 和详情页共用） ----------------
-const highScore = createBestScore(invalidate);
+// ---------------- 共享状态（Feed 与详情页共用） ----------------
+const kitchen = createKitchen();
+const cloud = createCloudProgress(
+  () => kitchen.snapshot(),
+  (data) => {
+    kitchen.restore(data);
+    scheduleFrame();
+  }
+);
+
 const store = {
-  score: 0,
-  get best() { return highScore.best; },
-  recordBest: highScore.record,
-  addScore(delta) {
-    this.score += delta;
-    this.recordBest(this.score);
+  kitchen,
+  addFeedBonus(amount) {
+    kitchen.state.coins += amount;
+    kitchen.state.shiftStartCoins += amount;
+    cloud.changed();
+  },
+  saveProgress() {
+    cloud.changed();
   },
 };
 
@@ -113,29 +98,26 @@ let lastVibrateAt = 0;
 
 const app = {
   title: TITLE,
-  W: W,
-  H: H,
-  canvas: canvas,
-  store: store,
-  createLayerCache,
+  W,
+  H,
+  canvas,
+  store,
   get dpr() {
     return view.dpr || 1;
   },
   get font() {
     return font;
   },
-  // box 是当前能放按钮和文字的矩形（设计坐标），放不下时为 null
   get box() {
     return box;
   },
-  invalidate,
+  invalidate: scheduleFrame,
   applyDesignTransform(target) {
     target.setTransform(view.scale, 0, 0, view.scale, view.ox, view.oy);
   },
   vibrate() {
     if (typeof dy.vibrateShort !== 'function') return;
     const now = performance.now();
-    // 节流震动 IPC，避免高频连点/拖动塞满宿主 Binder 队列。
     if (now - lastVibrateAt < 70) return;
     lastVibrateAt = now;
     dy.vibrateShort({});
@@ -149,8 +131,6 @@ function loadDetailModule() {
 
 const loaded = { feed: createFeedScene };
 let active = null;
-let activeName = '';
-let wanted = '';
 let switching = null;
 let loadFailed = false;
 let readyCalled = false;
@@ -162,7 +142,7 @@ let frameId = null;
 function prefetchDetailIfFeed() {
   if (detailPreloaded || paused || activeName !== 'feed' || wanted !== 'feed') return;
   detailPreloaded = true;
-  loadDetailModule().catch(function (err) {
+  loadDetailModule().catch((err) => {
     detailPreloaded = false;
     console.warn('[scene] 详情分包预加载失败', err);
   });
@@ -170,71 +150,83 @@ function prefetchDetailIfFeed() {
 
 function render() {
   if (paused) return;
+  if (!box) {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = THEME.bgTop;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    app.applyDesignTransform(ctx);
+    ctx.font = '30px ' + font;
+    ctx.fillStyle = THEME.ink;
+    ctx.textAlign = 'center';
+    ctx.fillText('请恢复竖屏全屏显示', W / 2, H / 2);
+    return;
+  }
   if (active) {
     active.render(ctx);
   } else {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.fillStyle = '#101218';
+    ctx.fillStyle = THEME.bgTop;
     ctx.fillRect(0, 0, canvas.width, canvas.height);
   }
   if (wanted !== 'detail' || activeName === wanted || !box) return;
   app.applyDesignTransform(ctx);
-  ctx.fillStyle = '#101218';
+  ctx.fillStyle = '#3b2416';
   ctx.fillRect(box.left, box.bottom - MIN_HIT, box.right - box.left, MIN_HIT);
   ctx.fillStyle = '#fff';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.font = '28px ' + font;
-  ctx.fillText(loadFailed ? '详情加载失败，点此重试' : '正在加载详情…', (box.left + box.right) / 2, box.bottom - MIN_HIT / 2);
+  ctx.fillText(loadFailed ? '详情加载失败，点此重试' : '正在进入螺蛳粉厨房…', (box.left + box.right) / 2, box.bottom - MIN_HIT / 2);
 }
 
-// 首个场景画出来、点按接好、有地方放按钮时调用 ready，只调一次
 function markReady() {
   if (readyCalled || paused || !active || activeName !== wanted || !box) return;
   readyCalled = true;
   ready();
-  setTimeout(function () {
-    void highScore.start();
+  setTimeout(() => {
+    void cloud.start();
     prefetchDetailIfFeed();
-    loadFont().catch(function (err) { console.warn('[font] 中文字体加载失败', err); });
+    loadFont().catch((err) => console.warn('[font] 中文字体加载失败', err));
   }, 0);
 }
 
-// switchScene 切到 name：加载中又来了切换时，加载完再切到最后要的那个
 function switchScene(name) {
   if (name !== wanted) {
+    retryTap.cancel();
     active?.cancelPress?.();
     loadFailed = false;
-    invalidate();
+    scheduleFrame();
   }
   wanted = name;
+  box = layoutBox();
   if (switching || name === activeName || loadFailed) return;
   if (loaded[name]) {
     if (active) active.unmount();
     active = loaded[name]();
     activeName = name;
+    box = layoutBox();
     active.mount(app);
     render();
     markReady();
-    invalidate();
+    scheduleFrame();
     return;
   }
   switching = loadDetailModule()
-    .then(async function (mod) {
+    .then(async (mod) => {
       if (mod.prepareScene) await mod.prepareScene();
       return mod.createScene;
     })
-    .then(function (createScene) {
+    .then((createScene) => {
       loaded[name] = createScene;
     })
-    .catch(function (err) {
+    .catch((err) => {
       console.warn('[scene] 加载失败', name, err);
       if (wanted === name) {
         loadFailed = true;
-        invalidate();
+        scheduleFrame();
       }
     })
-    .then(function () {
+    .then(() => {
       switching = null;
       switchScene(wanted);
     });
@@ -250,38 +242,49 @@ function relayout(sizeChanged) {
   if (active && typeof active.onLayout === 'function') active.onLayout(sizeChanged);
   render();
   markReady();
+  scheduleFrame();
 }
 
 function resize() {
   const sizeChanged = applyCanvasSize();
-  snapshot = dy.getSafeArea();
+  snapshot = typeof dy.refreshSafeArea === 'function' ? dy.refreshSafeArea() : dy.getSafeArea();
   relayout(sizeChanged);
 }
 
 // ---------------- 输入：只交给当前场景 ----------------
-['pointerdown', 'pointermove', 'pointerup', 'pointercancel'].forEach(function (type) {
-  canvas.addEventListener(type, function (e) {
+const retryTap = singleTap();
+['pointerdown', 'pointermove', 'pointerup', 'pointercancel'].forEach((type) => {
+  canvas.addEventListener(type, (e) => {
     const point = pointerToDesign(e);
     if (paused || !point) return;
-    if (loadFailed && wanted === 'detail' && box && type === 'pointerup' &&
-        point.x >= box.left && point.x <= box.right && point.y >= box.bottom - MIN_HIT && point.y <= box.bottom) {
+    if (loadFailed && wanted === 'detail' && box) {
+      const retry = point.x >= box.left && point.x <= box.right &&
+        point.y >= box.bottom - MIN_HIT && point.y <= box.bottom;
+      if (!retryTap.handle(type, point, e, retry ? 'retry' : null)) return;
       loadFailed = false;
       switchScene(wanted);
-      invalidate();
+      scheduleFrame();
     } else if (active && activeName === wanted) {
       active.onPointer(type, point, e);
-      // 场景在静止态（update 返回 false）停掉 RAF 后，非 move 输入保底唤醒一次重绘，避免结算/重开按钮点击后画面定格。
-      if (type !== 'pointermove') invalidate();
+      if (type !== 'pointermove') scheduleFrame();
     }
   });
 });
-window.addEventListener('resize', resize);
-dy.onSafeAreaChange(function (next) {
-  snapshot = next;
-  relayout(applyCanvasSize());
-});
 
-function invalidate() {
+window.addEventListener('resize', resize);
+if (typeof dy.watchSafeArea === 'function') {
+  dy.watchSafeArea((next) => {
+    snapshot = next;
+    relayout(applyCanvasSize());
+  });
+} else {
+  dy.onSafeAreaChange((next) => {
+    snapshot = next;
+    relayout(applyCanvasSize());
+  });
+}
+
+function scheduleFrame() {
   if (paused || frameId !== null) return;
   last = performance.now();
   frameId = requestAnimationFrame(frame);
@@ -292,7 +295,6 @@ function frame(now) {
   if (paused) return;
   const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
   last = now;
-  // update 返回 false 时场景已静止，等下一次输入或状态变化再画。
   const animating = active?.update && active.update(dt) !== false;
   render();
   markReady();
@@ -308,23 +310,30 @@ async function loadFont() {
     family = face.family;
   }
   if (family) {
-    font = JSON.stringify(family) + ', sans-serif';
-    invalidate();
+    font = JSON.stringify(family) + ', "PingFang SC", "Hiragino Sans GB", sans-serif';
+    scheduleFrame();
   }
 }
 
 // ---------------- 启动 ----------------
+const browserDetail = !window.GameGlobal && !window.tt &&
+  (window.location.hash === '#detail' || new URLSearchParams(window.location.search).get('scene') === 'detail');
+const fallbackScene = browserDetail ? 'detail' : 'feed';
+box = layoutBox();
+
 if (typeof dy.setPreferredFramesPerSecond === 'function') dy.setPreferredFramesPerSecond(60);
-dy.onLifecycleChange(function (state) {
+dy.onLifecycleChange((state) => {
   paused = !state.visible;
   if (paused) {
+    retryTap.cancel();
     active?.cancelPress?.();
     if (frameId !== null) cancelAnimationFrame(frameId);
     frameId = null;
     return;
   }
-  if (state.type === 'show') void highScore.start();
-  switchScene(state.scene ?? 'feed');
+  if (state.type === 'show' || state.type === 'scene') resize();
+  if (state.type === 'show') void cloud.start();
+  switchScene(state.scene ?? fallbackScene);
   if (readyCalled && state.type === 'show') setTimeout(prefetchDetailIfFeed, 0);
-  invalidate();
+  scheduleFrame();
 });

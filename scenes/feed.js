@@ -1,182 +1,174 @@
-// Feed 页（按需加载）。按 container.md 的 Feed 规范：
-//   - 只用点按：单击、连续点击。拖动、滑动、长按都不用（玩家上下滑是翻到下一条）
-//   - 点一下马上有反馈（分数、波纹），不弹窗、不出 Toast、不展开面板
-//   - 按钮和文字都在 app.box 里（安全区避开宿主的互动列和跳转按钮）；背景铺满全屏
-//   - 进详情页用宿主的跳转按钮，互动内容不放「进入详情」按钮
+// Feed 场景（独立文件，遵守 container.md Feed 规范）：
+//   - 只支持独立单击（singleTap 抬手确认），禁用双击、连击、滑动、拖拽、长按
+//   - 所有按钮与文字在 app.box 安全区内，热区 ≥ 88×88
+//   - 无业务弹窗、Toast、二级面板；不自建「进入详情」按钮，使用平台侧主按钮
+//   - 与详情页共享 app.store.kitchen 金币与进度：Feed 试煮一碗赚的金币进详情页继续用！
 
-const TAP_SLOP = 22; // 手指移动超过这么多（逻辑像素）就不算点按，兼顾高刷屏滚指与上下滑翻页
-const TAP_TIME = 750; // 按住超过这么久（毫秒）就不算点按，避免真机跨进程排队拉长误判
-const MAX_RIPPLES = 12; // 限制波纹数量上限，避免高频连点或暂停恢复期间无界累积
-const PRESS_RIPPLE_DURATION = 0.24;
-const HIT_RIPPLE_DURATION = 0.45;
+import { singleTap, inside } from '../tap.js';
+import { feedLayout } from '../layout.js';
+import { THEME, roundRect, drawBackdrop, drawText, drawClaypot } from '../renderer.js';
+
+const STEPS = [
+  { stage: 'empty', label: '① 点此加螺蛳汤水', hint: '开局试煮一碗中辣螺蛳粉（不要葱）', soupStep: '空锅' },
+  { stage: 'broth', label: '② 点此加柳州米粉', hint: '热汤滚起，放入劲道干米粉', soupStep: '已加汤' },
+  { stage: 'seasoning', label: '③ 点此加酸笋腐竹', hint: '避开忌口葱花，放入灵魂配料', soupStep: '加标配' },
+  { stage: 'seasoning', label: '④ 点此加 2 勺辣椒油', hint: '中辣 2 勺红油，香味扑鼻！', soupStep: '加辣油' },
+  { stage: 'boiling', label: '⑤ 沸腾！点此端给顾客 (+¥32)', hint: '黄金沸腾窗口！马上倒入碗中交付', soupStep: '沸腾中' },
+];
 
 export function createScene() {
   let app = null;
-  let press = null; // 正在按的手指和按下时命中的靶标
-  let ripples = [];
-  let pulse = 0;
-  let cachedBox = null;
-  let cachedMetrics = null;
+  let stepIndex = 0;
+  let bowlsServed = 0;
+  let animTime = 0;
+  let burstText = '';
+  let burstTimer = 0;
+  let pressed = false;
+  const tap = singleTap();
 
-  function metrics() {
-    const box = app.box;
-    if (cachedBox === box && cachedMetrics) return cachedMetrics;
-    const width = box.right - box.left;
-    const height = box.bottom - box.top;
-    const k = Math.min(1, width / 440, height / 640); // 安全区小时文字和靶标一起缩
-    const r = Math.max(60, Math.min(110 * k, width / 3));
-    const cx = (box.left + box.right) / 2;
-    cachedBox = box;
-    cachedMetrics = { box, cx, width, height, k, target: { x: cx, y: box.top + height * 0.6, r } };
-    return cachedMetrics;
+  function makeDemoPot() {
+    const cur = STEPS[stepIndex];
+    return {
+      id: 0,
+      unlocked: true,
+      stage: cur.stage,
+      subStep: stepIndex >= 3 ? 'finish' : 'base',
+      targetCustomerId: 1,
+      order: { spice: 2, avoid: ['cong'] },
+      added: stepIndex >= 3 ? ['suansun', 'fuzhu', 'muer', 'huasheng'] : (stepIndex >= 2 ? ['suansun', 'fuzhu'] : []),
+      chiliSpoons: stepIndex >= 4 ? 2 : 0,
+      cookTimer: 0,
+      cookDuration: 4,
+      boilTimer: 5.5,
+      boilWindow: 6,
+    };
   }
 
-  function hitTarget(p, target) {
-    return Math.hypot(p.x - target.x, p.y - target.y) <= target.r;
-  }
-
-  function pushRipple(x, y, kind) {
-    if (ripples.length >= MAX_RIPPLES) ripples.shift();
-    ripples.push({ x, y, t: 0, kind });
+  function advanceDemo() {
+    if (stepIndex < STEPS.length - 1) {
+      stepIndex += 1;
+      burstText = stepIndex === 1 ? '+螺蛳汤' : stepIndex === 2 ? '+米粉' : stepIndex === 3 ? '+酸笋腐竹' : '沸腾! 快出锅!';
+      burstTimer = 0.9;
+    } else {
+      stepIndex = 0;
+      bowlsServed += 1;
+      app.store.addFeedBonus(32);
+      burstText = '交付成功 +¥32 金币!';
+      burstTimer = 1.2;
+    }
+    app.vibrate();
+    app.invalidate();
   }
 
   return {
     mount(hostApp) {
       app = hostApp;
-      press = null;
-      ripples.length = 0;
-      pulse = 0;
-      cachedBox = null;
-      cachedMetrics = null;
+      pressed = false;
+      tap.cancel();
     },
 
-    // 切走时清掉进行中的触点与动画对象
     unmount() {
-      press = null;
-      ripples.length = 0;
-      pulse = 0;
-      cachedBox = null;
-      cachedMetrics = null;
+      pressed = false;
+      tap.cancel();
       app = null;
     },
 
-    onLayout(sizeChanged) {
-      if (sizeChanged) press = null;
-      cachedBox = null;
-      cachedMetrics = null;
+    onLayout() {
+      pressed = false;
+      tap.cancel();
     },
 
     cancelPress() {
-      press = null;
+      pressed = false;
+      tap.cancel();
     },
 
     update(dt) {
-      if (pulse > 0) pulse = Math.max(0, pulse - dt * 4.5);
-      for (let i = ripples.length - 1; i >= 0; i--) {
-        const rp = ripples[i];
-        rp.t += dt;
-        const duration = rp.kind === 'press' ? PRESS_RIPPLE_DURATION : HIT_RIPPLE_DURATION;
-        if (rp.t >= duration) ripples.splice(i, 1);
-      }
-      return pulse > 0 || ripples.length > 0;
+      animTime += dt;
+      if (burstTimer > 0) burstTimer = Math.max(0, burstTimer - dt);
+      return stepIndex === 4 || burstTimer > 0;
     },
 
-    // 只认点按：按下瞬间（~22ms）立刻给按压高亮和轻波纹，确认抬起且未滑动再 +1、震动并扩散命中波纹，
-    // 这样上下滑翻页触发 pointermove/pointercancel 时不会误计分、误震动或劫持 Feed 翻页。
     onPointer(type, p, e) {
-      if (!app) return;
-      if (type === 'pointerdown') {
-        if (app.box && (!press || e.timeStamp - press.time > TAP_TIME)) {
-          const { target } = metrics();
-          if (hitTarget(p, target)) {
-            press = { id: e.pointerId, x: e.clientX, y: e.clientY, time: e.timeStamp, moved: false, target };
-            pushRipple(target.x, target.y, 'press');
-            app.invalidate();
-          }
-        }
-        return;
-      }
-      if (!press || e.pointerId !== press.id) return;
-      if (!press.moved && Math.hypot(e.clientX - press.x, e.clientY - press.y) > TAP_SLOP) {
-        press.moved = true;
-        app.invalidate();
-      }
-      // 安全区可在按下和抬手之间更新，抬手仍按按下时的命中范围确认。
-      if (type === 'pointerup' && !press.moved && e.timeStamp - press.time <= TAP_TIME && hitTarget(p, press.target)) {
-        app.store.addScore(1);
-        pulse = 1;
-        if (app.box) {
-          const { target } = metrics();
-          pushRipple(target.x, target.y, 'hit');
-        }
-        app.vibrate();
-      }
-      if (type === 'pointerup' || type === 'pointercancel') {
-        press = null;
-        app.invalidate();
-      }
+      if (!app || !app.box) return;
+      const b = feedLayout(app.box);
+      const hitTarget = inside(p, b.actionBtn) ? 'action' : (inside(p, b.potHit) ? 'pot' : null);
+      if (type === 'pointerdown') pressed = Boolean(hitTarget);
+      if (type === 'pointerup' || type === 'pointercancel') pressed = false;
+      const tapped = tap.handle(type, p, e, hitTarget);
+      if (tapped) advanceDemo();
+      app.invalidate();
     },
 
     render(ctx) {
       if (!app) return;
-      // 背景铺满全屏：用四段不透明色带替代每帧 createLinearGradient，
-      // 既避免安卓 Krypton 跨帧缓存渐变失效导致的残影，也避免每帧创建原生渐变对象加重 GC。
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      const cw = app.canvas.width;
-      const ch = app.canvas.height;
-      const y1 = Math.floor(ch * 0.25);
-      const y2 = Math.floor(ch * 0.5);
-      const y3 = Math.floor(ch * 0.75);
-      ctx.fillStyle = '#101218';
-      ctx.fillRect(0, 0, cw, y1);
-      ctx.fillStyle = '#13161f';
-      ctx.fillRect(0, y1, cw, y2 - y1);
-      ctx.fillStyle = '#151a25';
-      ctx.fillRect(0, y2, cw, y3 - y2);
-      ctx.fillStyle = '#181e2c';
-      ctx.fillRect(0, y3, cw, ch - y3);
+      drawBackdrop(ctx, app.canvas);
       if (!app.box) return;
 
-      // 按钮和文字在 box 里（设计坐标 720×1560）
-      const { box, cx, width, height, k, target } = metrics();
+      const b = feedLayout(app.box);
       const font = app.font;
+      const kitchen = app.store.kitchen.state;
+      const cur = STEPS[stepIndex];
+
       app.applyDesignTransform(ctx);
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
 
-      ctx.fillStyle = '#ffffff';
-      ctx.font = 50 * k + 'px ' + font;
-      ctx.fillText(app.title, cx, box.top + height * 0.1, width);
-      ctx.fillStyle = 'rgba(255,255,255,0.72)';
-      ctx.font = 30 * k + 'px ' + font;
-      ctx.fillText('点中间的圆 +1（最高 ' + app.store.best + '）', cx, box.top + height * 0.2, width);
-
-      for (let i = 0; i < ripples.length; i++) {
-        const rp = ripples[i];
-        const isPress = rp.kind === 'press';
-        const duration = isPress ? PRESS_RIPPLE_DURATION : HIT_RIPPLE_DURATION;
-        const progress = Math.min(1, rp.t / duration);
-        const alpha = (isPress ? 0.55 : 1) * (1 - progress);
-        ctx.strokeStyle = 'rgba(37, 244, 238, ' + alpha.toFixed(2) + ')';
-        ctx.lineWidth = (isPress ? 4 : 6) * (1 - progress) + 1;
-        ctx.beginPath();
-        ctx.arc(rp.x, rp.y, target.r + progress * (isPress ? 34 : 60) * k, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-
-      const pressed = Boolean(press && !press.moved);
-      const r = target.r * (pressed ? 0.91 : 1 + pulse * 0.07);
-      ctx.fillStyle = pressed ? 'rgba(37, 244, 238, 0.36)' : 'rgba(37, 244, 238, 0.14)';
-      ctx.beginPath();
-      ctx.arc(target.x, target.y, r, 0, Math.PI * 2);
+      // 招牌标题与金币状态
+      const signW = Math.min(340, b.box.right - b.box.left - 32);
+      ctx.fillStyle = '#3b2416';
+      roundRect(ctx, b.cx - signW / 2, b.headerY - 36, signW, 68, 18);
       ctx.fill();
-      ctx.strokeStyle = pressed ? '#7efbf7' : '#25f4ee';
-      ctx.lineWidth = pressed ? 9 : 6;
+      ctx.strokeStyle = '#ffd166';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      drawText(ctx, font, '螺蛳粉小店', b.cx, b.headerY - 2, 40, '#ffd166');
+      drawText(
+        ctx,
+        font,
+        '金币 ¥' + kitchen.coins + '  ·  已出餐 ' + (kitchen.servedCount + bowlsServed) + ' 碗  ·  ' + kitchen.potsUnlocked + '/6口锅',
+        b.cx,
+        b.subHeaderY,
+        22,
+        THEME.inkSoft,
+        'center',
+        b.box.right - b.box.left - 12
+      );
+
+      // 顾客示范订单卡
+      const oc = b.orderCard;
+      ctx.fillStyle = THEME.card;
+      roundRect(ctx, oc.x, oc.y, oc.w, oc.h, 18);
+      ctx.fill();
+      ctx.strokeStyle = THEME.cardBorder;
+      ctx.lineWidth = 2.5;
       ctx.stroke();
 
-      ctx.fillStyle = '#ffffff';
-      ctx.font = 88 * k + 'px ' + font;
-      ctx.fillText(String(app.store.score), target.x, target.y, target.r * 1.8);
+      drawText(ctx, font, '顾客点单：中辣 2勺 · 不要葱 · 加猪脚', oc.x + oc.w / 2, oc.y + oc.h * 0.32, 24, THEME.ink, 'center', oc.w - 24);
+      ctx.fillStyle = '#fde4e4';
+      roundRect(ctx, oc.x + 22, oc.y + oc.h * 0.54, oc.w - 44, 42, 12);
+      ctx.fill();
+      drawText(ctx, font, cur.hint, oc.x + oc.w / 2, oc.y + oc.h * 0.54 + 21, 20, '#b5281c', 'center', oc.w - 60);
+
+      // 中心砂锅
+      drawClaypot(ctx, font, b.potHit, makeDemoPot(), { selected: true, animTime });
+
+      // 漂浮即时反馈文字（画布内，无 Toast/弹窗）
+      if (burstTimer > 0 && burstText) {
+        ctx.save();
+        ctx.globalAlpha = Math.min(1, burstTimer * 1.4);
+        drawText(ctx, font, burstText, b.cx, b.potHit.y - 16 - (1.2 - burstTimer) * 28, 30, '#d93223');
+        ctx.restore();
+      }
+
+      // 底部单步交互大按钮（≥ 88×88）
+      const ab = b.actionBtn;
+      const pad = pressed ? 3 : 0;
+      ctx.fillStyle = stepIndex === 4 ? '#1f9d55' : '#d9481f';
+      roundRect(ctx, ab.x + pad, ab.y + pad, ab.w - pad * 2, ab.h - pad * 2, 24);
+      ctx.fill();
+      ctx.strokeStyle = '#ffd166';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      drawText(ctx, font, cur.label, ab.x + ab.w / 2, ab.y + ab.h / 2, 28, '#fff', 'center', ab.w - 24);
     },
   };
 }

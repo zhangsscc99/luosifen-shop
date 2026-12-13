@@ -1,251 +1,526 @@
-// 详情模块在 Feed 首屏上报后预加载，宿主切到详情时读取关卡并挂载场景。
-// 从 Feed 进来是同一个互动内容实例，接着用 Feed 的分数；从详情页冷启动时从开局玩起。按 container.md 的详情页规范：
-//   - 安全区里可以拖动：拖着光球收集能量点，点一下也能把光球挪过去
-//   - 场地在 app.box 里，box 外起手的触点不接（那里是宿主的返回、个人主页手势和右下角音乐开关）
-//   - 不放业务弹窗、Toast、Tips、底栏、Tab 栏；反馈直接画在画布里
+// 详情页场景（独立文件，按需加载；遵守 container.md 详情页规范）：
+//   - 2~6 口砂锅经营主循环：顾客随机排队、耐心条、加汤→加粉→配料区按序加料→开火煮→沸腾黄金窗口交付
+//   - 底部固定配料区（必配底料 / 点单加菜 / 佐料与辣油），忌口项红叉警示，误加/辣度错只能丢垃圾桶扣损失
+//   - 每关结束在画布内渲染营业金币结算面板（收入/损失/净赚/完成单数/准确率），支持买锅并进下一关
+//   - 全部控件位于 app.box 安全区内，命中区 ≥ 88×88 且互不重叠，无业务弹窗/Toast
 
-function clamp(v, min, max) {
-  return Math.max(min, Math.min(max, v));
-}
+import {
+  INGREDIENT_MAP,
+  MAX_POTS,
+  TRASH_LOSS,
+  matchesOrder,
+} from '../kitchen.js';
+import { detailLayout } from '../layout.js';
+import { inside } from '../tap.js';
+import {
+  THEME,
+  roundRect,
+  drawBackdrop,
+  drawText,
+  drawClaypot,
+  drawCustomerCard,
+  drawIngredientButton,
+} from '../renderer.js';
 
-function roundRect(ctx, x, y, w, h, r) {
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.arcTo(x + w, y, x + w, y + h, r);
-  ctx.arcTo(x + w, y + h, x, y + h, r);
-  ctx.arcTo(x, y + h, x, y, r);
-  ctx.arcTo(x, y, x + w, y, r);
-  ctx.closePath();
-}
-
-let initialOrbs;
+let loadedLevels = null;
 
 export async function prepareScene() {
-  const response = await fetch('detail/assets/arena.json');
-  if (!response.ok) throw new Error('详情关卡数据读取失败');
-  ({ initialOrbs } = await response.json());
+  try {
+    const res = await fetch('detail/assets/levels.json');
+    if (res.ok) {
+      const data = await res.json();
+      if (Array.isArray(data?.levels)) loadedLevels = data.levels;
+    }
+  } catch (err) {
+    console.warn('[detail] 关卡配置加载失败，使用默认配置', err);
+  }
 }
 
 export function createScene() {
   let app = null;
-  let bgCache = null;
-  let arena = { x: 0, y: 0, w: 0, h: 0 };
-  const player = { x: 0, y: 0, r: 52 };
-  let orbs = [];
-  let effects = [];
-  let dragId = null; // 正在拖的手指
-  let combo = 0;
-  let comboTimer = 0;
-  let hint = '';
+  let animTime = 0;
+  let cachedBox = null;
+  let cachedLayout = null;
 
-  function layout() {
-    const box = app.box;
-    if (!box) return;
-    const header = Math.min(168, (box.bottom - box.top) * 0.2);
-    arena = { x: box.left, y: box.top + header, w: box.right - box.left, h: box.bottom - box.top - header };
-    player.r = Math.min(52, arena.w / 6, arena.h / 8);
-    player.x = clamp(player.x || arena.x + arena.w / 2, arena.x + player.r, arena.x + arena.w - player.r);
-    player.y = clamp(player.y || arena.y + arena.h / 2, arena.y + player.r, arena.y + arena.h - player.r);
-    orbs.forEach(function (o) {
-      o.x = clamp(o.x, arena.x + o.r, arena.x + arena.w - o.r);
-      o.y = clamp(o.y, arena.y + o.r, arena.y + arena.h - o.r);
+  function getLayout() {
+    if (!app || !app.box) return null;
+    if (cachedBox === app.box && cachedLayout) return cachedLayout;
+    cachedBox = app.box;
+    cachedLayout = detailLayout(app.box);
+    return cachedLayout;
+  }
+
+  function handleTap(p) {
+    const b = getLayout();
+    if (!b) return;
+    const k = app.store.kitchen;
+    const st = k.state;
+
+    // 结算阶段交互
+    if (st.phase === 'settlement') {
+      if (inside(p, b.settlement.buyPotBtn)) {
+        const res = k.buyPot();
+        if (res.ok) {
+          app.store.saveProgress();
+          app.vibrate();
+        }
+        app.invalidate();
+        return;
+      }
+      if (inside(p, b.settlement.nextLevelBtn)) {
+        k.startNextLevel();
+        app.store.saveProgress();
+        app.vibrate();
+        app.invalidate();
+        return;
+      }
+      return;
+    }
+
+    // 1. 顾客队列点击：若当前选中锅沸腾且匹配 -> 直接端粉交付！否则聚焦该顾客单
+    for (let i = 0; i < b.customers.length; i++) {
+      if (!inside(p, b.customers[i])) continue;
+      const customer = st.customers[i];
+      if (!customer) return;
+      const curPot = st.pots[st.selectedPotId];
+      if (curPot && curPot.stage === 'boiling' && matchesOrder(curPot, customer.order)) {
+        const res = k.servePot(curPot.id, customer.id);
+        if (res.ok) {
+          app.store.saveProgress();
+          app.vibrate();
+        }
+      } else {
+        // 如果其他口锅正沸腾且匹配这位顾客，也可直接交付！
+        const readyPot = st.pots.find((pt) => pt.unlocked && pt.stage === 'boiling' && matchesOrder(pt, customer.order));
+        if (readyPot) {
+          const res = k.servePot(readyPot.id, customer.id);
+          if (res.ok) {
+            app.store.saveProgress();
+            app.vibrate();
+          }
+        } else {
+          k.selectCustomer(customer.id);
+        }
+      }
+      app.invalidate();
+      return;
+    }
+
+    // 2. 6 口砂锅灶台点击：未解锁 -> 尝试买锅；沸腾 -> 选中或直接交付；糊锅 -> 立即清理；其余 -> 选中锅
+    for (const potRect of b.pots) {
+      if (!inside(p, potRect)) continue;
+      const pot = st.pots[potRect.id];
+      if (!pot.unlocked) {
+        const res = k.buyPot();
+        if (res.ok) {
+          app.store.saveProgress();
+          app.vibrate();
+        }
+      } else if (pot.stage === 'boiling' && st.selectedPotId === pot.id) {
+        const res = k.servePot(pot.id);
+        if (res.ok) {
+          app.store.saveProgress();
+          app.vibrate();
+        }
+      } else if (pot.stage === 'burnt') {
+        k.trashPot(pot.id);
+        app.vibrate();
+      } else {
+        k.selectPot(pot.id);
+      }
+      app.invalidate();
+      return;
+    }
+
+    // 3. 砂锅操作与垃圾桶快捷栏
+    if (inside(p, b.actions.water)) {
+      const res = k.addWater();
+      if (res.ok) app.vibrate();
+      app.invalidate();
+      return;
+    }
+    if (inside(p, b.actions.noodles)) {
+      const res = k.addNoodles();
+      if (res.ok) app.vibrate();
+      app.invalidate();
+      return;
+    }
+    if (inside(p, b.actions.cook)) {
+      const curPot = st.pots[st.selectedPotId];
+      if (curPot && curPot.stage === 'boiling') {
+        const res = k.servePot(curPot.id);
+        if (res.ok) {
+          app.store.saveProgress();
+          app.vibrate();
+        }
+      } else {
+        const res = k.startCook();
+        if (res.ok || res.spoiled) app.vibrate();
+      }
+      app.invalidate();
+      return;
+    }
+    if (inside(p, b.actions.trash)) {
+      const res = k.trashPot();
+      if (res.ok) {
+        app.store.saveProgress();
+        app.vibrate();
+      }
+      app.invalidate();
+      return;
+    }
+
+    // 4. 底部配料区（必配底料 / 点单加菜 / 佐料与辣油）
+    for (const ingRect of b.ingredients) {
+      if (!inside(p, ingRect)) continue;
+      const res = k.addIngredient(ingRect.id);
+      if (res.ok || res.spoiled) app.vibrate();
+      app.invalidate();
+      return;
+    }
+  }
+
+  function renderHud(ctx, font, b, st) {
+    const h = b.hud;
+    ctx.fillStyle = '#3b2416';
+    roundRect(ctx, h.x, h.y, h.w, h.h, 16);
+    ctx.fill();
+
+    const midY = h.y + h.h / 2;
+    drawText(ctx, font, '第' + st.level + '关', h.x + 18, midY, 24, '#ffd166', 'left');
+
+    const timeUrgent = st.timeLeft <= 12;
+    ctx.fillStyle = timeUrgent ? '#c82333' : '#573623';
+    roundRect(ctx, h.x + h.w * 0.25, h.y + 8, 134, h.h - 16, 12);
+    ctx.fill();
+    drawText(ctx, font, '余 ' + Math.ceil(st.timeLeft) + 's', h.x + h.w * 0.25 + 67, midY, 22, '#fff');
+
+    // 金币显示
+    ctx.fillStyle = '#573623';
+    roundRect(ctx, h.x + h.w * 0.48, h.y + 8, 168, h.h - 16, 12);
+    ctx.fill();
+    drawText(ctx, font, '金币 ¥' + st.coins, h.x + h.w * 0.48 + 84, midY, 22, '#ffd166', 'center', 156);
+
+    // 完成单数 & 锅数
+    drawText(
+      ctx,
+      font,
+      st.servedCount + '单 · ' + st.potsUnlocked + '/' + MAX_POTS + '锅',
+      h.x + h.w - 14,
+      midY,
+      20,
+      '#f4e2ce',
+      'right',
+      170
+    );
+  }
+
+  function renderActionBar(ctx, font, b, st) {
+    const curPot = st.pots[st.selectedPotId];
+    const { water, noodles, cook, trash } = b.actions;
+
+    // 1. 加汤水
+    const waterReady = curPot && curPot.stage === 'empty';
+    ctx.fillStyle = waterReady ? '#d98a1c' : '#d5c7b5';
+    roundRect(ctx, water.x, water.y, water.w, water.h, 14);
+    ctx.fill();
+    if (waterReady) {
+      ctx.strokeStyle = '#ffd166';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+    }
+    drawText(ctx, font, '加汤水', water.x + water.w / 2, water.y + water.h * 0.4, 24, waterReady ? '#fff' : '#7f7061');
+    drawText(ctx, font, '第一步', water.x + water.w / 2, water.y + water.h * 0.74, 15, waterReady ? '#fff2d6' : '#968779');
+
+    // 2. 加米粉
+    const noodleReady = curPot && curPot.stage === 'broth';
+    ctx.fillStyle = noodleReady ? '#c86a1f' : '#d5c7b5';
+    roundRect(ctx, noodles.x, noodles.y, noodles.w, noodles.h, 14);
+    ctx.fill();
+    if (noodleReady) {
+      ctx.strokeStyle = '#ffd166';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+    }
+    drawText(ctx, font, '加米粉', noodles.x + noodles.w / 2, noodles.y + noodles.h * 0.4, 24, noodleReady ? '#fff' : '#7f7061');
+    drawText(ctx, font, '第二步', noodles.x + noodles.w / 2, noodles.y + noodles.h * 0.74, 15, noodleReady ? '#fff2d6' : '#968779');
+
+    // 3. 开火煮 / 趁热交付
+    let cookLabel = '开火煮';
+    let cookSub = '配料齐了开煮';
+    let cookBg = '#c9bdb0';
+    let cookTxt = '#6c6054';
+    if (curPot) {
+      if (curPot.stage === 'boiling') {
+        cookLabel = '趁热交付!';
+        cookSub = '倒进顾客碗中';
+        cookBg = '#1f9d55';
+        cookTxt = '#fff';
+      } else if (curPot.stage === 'cooking') {
+        cookLabel = '煮制中…';
+        cookSub = Math.max(0.1, curPot.cookDuration - curPot.cookTimer).toFixed(1) + 's 后沸腾';
+        cookBg = '#d17b18';
+        cookTxt = '#fff';
+      } else if (curPot.stage === 'spoiled') {
+        cookLabel = '做错了!';
+        cookSub = '不可交付·点垃圾桶';
+        cookBg = '#9e2a2b';
+        cookTxt = '#ffd6d6';
+      } else if (curPot.stage === 'seasoning' && curPot.subStep === 'finish') {
+        const garnishOk = curPot.order.garnishRequired.every((g) => curPot.added.includes(g));
+        const ready = garnishOk && curPot.chiliSpoons === curPot.order.spice;
+        cookLabel = '开火煮';
+        cookSub = ready ? '点击立即开煮!' : '先加佐料与辣油';
+        cookBg = ready ? '#df431e' : '#b86842';
+        cookTxt = '#fff';
+      }
+    }
+    ctx.fillStyle = cookBg;
+    roundRect(ctx, cook.x, cook.y, cook.w, cook.h, 14);
+    ctx.fill();
+    if (curPot && (curPot.stage === 'boiling' || (curPot.stage === 'seasoning' && curPot.subStep === 'finish'))) {
+      ctx.strokeStyle = '#ffd166';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+    }
+    drawText(ctx, font, cookLabel, cook.x + cook.w / 2, cook.y + cook.h * 0.39, 25, cookTxt, 'center', cook.w - 14);
+    drawText(ctx, font, cookSub, cook.x + cook.w / 2, cook.y + cook.h * 0.75, 15, cookTxt, 'center', cook.w - 14);
+
+    // 4. 垃圾桶（永远可用；错误餐时红光高亮提示）
+    const mustTrash = curPot && (curPot.stage === 'spoiled' || curPot.stage === 'burnt');
+    ctx.fillStyle = mustTrash ? '#d62828' : '#635349';
+    roundRect(ctx, trash.x, trash.y, trash.w, trash.h, 14);
+    ctx.fill();
+    if (mustTrash) {
+      ctx.strokeStyle = '#ffd166';
+      ctx.lineWidth = 3.5;
+      ctx.stroke();
+    }
+    drawText(ctx, font, '垃圾桶', trash.x + trash.w / 2, trash.y + trash.h * 0.4, 22, '#fff');
+    drawText(
+      ctx,
+      font,
+      curPot && curPot.stage === 'burnt' ? '清糊锅' : '丢弃 -¥' + TRASH_LOSS,
+      trash.x + trash.w / 2,
+      trash.y + trash.h * 0.74,
+      15,
+      mustTrash ? '#ffe399' : '#e0d3c6'
+    );
+  }
+
+  function renderSettlement(ctx, font, b, st) {
+    const s = st.settlement;
+    if (!s) return;
+    const card = b.settlement.card;
+
+    // 卡片背景（画布内完整结算界面，非 DOM 弹窗）
+    ctx.fillStyle = '#fffaf0';
+    roundRect(ctx, card.x, card.y, card.w, card.h, 24);
+    ctx.fill();
+    ctx.strokeStyle = '#d98a1c';
+    ctx.lineWidth = 4;
+    ctx.stroke();
+
+    const cx = card.x + card.w / 2;
+    drawText(
+      ctx,
+      font,
+      s.endReason === 'time_up' ? '第 ' + s.level + ' 关 · 打烊结算' : '连续失误 · 本关结束',
+      cx,
+      card.y + 62,
+      38,
+      THEME.ink,
+      'center',
+      card.w - 40
+    );
+    drawText(ctx, font, s.title, cx, card.y + 106, 22, THEME.inkSoft);
+
+    // 账本明细区
+    const ledgerX = card.x + 28;
+    const ledgerY = card.y + 140;
+    const ledgerW = card.w - 56;
+    const rows = [
+      { label: '本关营业收入', value: '+¥' + s.revenue, color: '#1f9d55' },
+      { label: '垃圾桶与糊锅损失', value: '-¥' + s.loss, color: s.loss > 0 ? '#d62828' : THEME.inkSoft },
+      { label: '本关净赚金币（收入-损失）', value: (s.net >= 0 ? '+¥' : '-¥') + Math.abs(s.net), color: s.net >= 0 ? '#c97610' : '#d62828', bold: true },
+      { label: '完成单数 / 准确率', value: s.servedCount + ' 单  ·  ' + s.accuracy + '%', color: THEME.ink },
+      { label: '失误明细（丢桶/糊锅/气走）', value: s.trashCount + ' / ' + s.burntCount + ' / ' + s.angryLeaves, color: THEME.inkSoft },
+      { label: '当前钱包金币', value: '¥' + s.coins, color: '#c97610', bold: true },
+      { label: '已拥有砂锅', value: s.potsUnlocked + ' / ' + MAX_POTS + ' 口', color: THEME.ink },
+    ];
+
+    const rowH = 68;
+    rows.forEach((row, idx) => {
+      const ry = ledgerY + idx * rowH;
+      ctx.fillStyle = idx % 2 === 0 ? '#f7ecd9' : '#fffdf8';
+      roundRect(ctx, ledgerX, ry, ledgerW, rowH - 8, 12);
+      ctx.fill();
+      drawText(ctx, font, row.label, ledgerX + 18, ry + (rowH - 8) / 2, row.bold ? 24 : 21, THEME.ink, 'left', ledgerW * 0.6);
+      drawText(ctx, font, row.value, ledgerX + ledgerW - 18, ry + (rowH - 8) / 2, row.bold ? 28 : 23, row.color, 'right');
     });
-  }
 
-  function inArena(p) {
-    return p.x >= arena.x && p.x <= arena.x + arena.w && p.y >= arena.y && p.y <= arena.y + arena.h;
-  }
-
-  function spawnOrb() {
-    const bonus = Math.random() < 0.25;
-    const r = Math.min(bonus ? 38 : 34, arena.w / 8);
-    let x = 0;
-    let y = 0;
-    for (let attempt = 0; attempt < 6; attempt++) {
-      x = arena.x + r + Math.random() * Math.max(1, arena.w - 2 * r);
-      y = arena.y + r + Math.random() * Math.max(1, arena.h - 2 * r);
-      if (Math.hypot(x - player.x, y - player.y) > player.r + r + 80) break; // 别刷在光球身上
+    // 买锅按钮
+    const bp = b.settlement.buyPotBtn;
+    const price = s.nextPotPrice;
+    const canBuy = price !== null && s.coins >= price;
+    ctx.fillStyle = canBuy ? '#e59216' : '#cfc4b6';
+    roundRect(ctx, bp.x, bp.y, bp.w, bp.h, 18);
+    ctx.fill();
+    if (canBuy) {
+      ctx.strokeStyle = '#ffd166';
+      ctx.lineWidth = 3;
+      ctx.stroke();
     }
-    orbs.push({ x: x, y: y, r: r, value: bonus ? 3 : 1, bonus: bonus, phase: Math.random() * Math.PI * 2 });
-  }
+    const buyTitle = price === null ? '砂锅已满 6 口' : '买第' + (s.potsUnlocked + 1) + '口锅';
+    const buySub = price === null ? '已达上限' : (canBuy ? '花费 ¥' + price : '需 ¥' + price + '(不足)');
+    drawText(ctx, font, buyTitle, bp.x + bp.w / 2, bp.y + bp.h * 0.38, 24, canBuy ? '#fff' : '#6f6458', 'center', bp.w - 16);
+    drawText(ctx, font, buySub, bp.x + bp.w / 2, bp.y + bp.h * 0.72, 18, canBuy ? '#fff5da' : '#85796c', 'center', bp.w - 16);
 
-  function moveTo(p) {
-    player.x = clamp(p.x, arena.x + player.r, arena.x + arena.w - player.r);
-    player.y = clamp(p.y, arena.y + player.r, arena.y + arena.h - player.r);
-    for (let i = orbs.length - 1; i >= 0; i--) {
-      const o = orbs[i];
-      if (Math.hypot(player.x - o.x, player.y - o.y) > player.r + o.r) continue;
-      combo += 1;
-      comboTimer = 2.6;
-      const gain = o.value * (combo >= 5 ? 2 : 1);
-      app.store.addScore(gain);
-      hint = combo >= 2 ? '连击 x' + combo + '，+' + gain : '收集 +' + gain;
-      effects.push({ x: o.x, y: o.y, text: '+' + gain, color: o.bonus ? '#ffd166' : '#25f4ee', t: 0 });
-      if (effects.length > 24) effects.splice(0, effects.length - 24);
-      orbs.splice(i, 1);
-      spawnOrb();
-      app.vibrate();
-    }
+    // 下一关 / 重试按钮
+    const nb = b.settlement.nextLevelBtn;
+    ctx.fillStyle = '#1f9d55';
+    roundRect(ctx, nb.x, nb.y, nb.w, nb.h, 18);
+    ctx.fill();
+    ctx.strokeStyle = '#a3f0c2';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    const nextLabel = s.endReason === 'too_many_fails' ? '重试第 ' + s.level + ' 关' : '进入第 ' + (s.level + 1) + ' 关';
+    drawText(ctx, font, nextLabel, nb.x + nb.w / 2, nb.y + nb.h / 2, 26, '#fff', 'center', nb.w - 16);
   }
 
   return {
     mount(hostApp) {
       app = hostApp;
-      bgCache = app.createLayerCache({ scope: 'scene' });
-      dragId = null;
-      combo = 0;
-      comboTimer = 0;
-      effects = [];
-      player.x = 0;
-      player.y = 0;
-      layout();
-      orbs = [];
-      if (app.box) for (let i = 0; i < initialOrbs; i++) spawnOrb();
-      hint = app.store.score > 0 ? '接着 Feed 的 ' + app.store.score + ' 分，拖动光球收集能量' : '拖动光球收集能量，点一下也能挪过去';
+      cachedBox = null;
+      cachedLayout = null;
+      if (loadedLevels) app.store.kitchen.setLevels(loadedLevels);
     },
 
-    // 切走时清掉进行中的触点与离屏静态层缓存
     unmount() {
-      dragId = null;
-      bgCache?.dispose();
-      bgCache = null;
+      cachedBox = null;
+      cachedLayout = null;
       app = null;
     },
 
     onLayout() {
-      dragId = null;
-      layout();
-      bgCache?.invalidate();
-      if (app.box && orbs.length === 0) for (let i = 0; i < initialOrbs; i++) spawnOrb();
+      cachedBox = null;
+      cachedLayout = null;
     },
 
     update(dt) {
-      if (comboTimer > 0) {
-        comboTimer -= dt;
-        if (comboTimer <= 0) combo = 0;
+      animTime += dt;
+      const k = app.store.kitchen;
+      const prevPhase = k.state.phase;
+      k.tick(dt);
+      if (prevPhase !== 'settlement' && k.state.phase === 'settlement') {
+        app.store.saveProgress();
       }
-      for (const o of orbs) o.phase += dt * 3;
-      for (let i = effects.length - 1; i >= 0; i--) {
-        effects[i].t += dt;
-        effects[i].y -= dt * 70;
-        if (effects[i].t >= 0.6) effects.splice(i, 1);
-      }
+      return true;
     },
 
-    onPointer(type, p, e) {
+    onPointer(type, p) {
       if (!app || !app.box) return;
       if (type === 'pointerdown') {
-        if (inArena(p)) {
-          // 场内新按下直接接管 dragId，防止宿主手势截断丢 pointercancel 后锁死拖动。
-          dragId = e.pointerId;
-          moveTo(p);
-        }
-        return;
+        handleTap(p);
       }
-      if (e.pointerId !== dragId) return;
-      if (type === 'pointermove') moveTo(p);
-      else dragId = null; // pointerup、pointercancel
     },
 
     render(ctx) {
       if (!app) return;
-      // 静态背景与场地边框缓存在离屏画布，每帧通过 drawImage 直接恢复，避免拖动时重复绘制背景色带与圆角描边。
-      const cw = app.canvas.width;
-      const ch = app.canvas.height;
-      const logicalW = Math.max(1, window.innerWidth || Math.round(cw / app.dpr));
-      const logicalH = Math.max(1, window.innerHeight || Math.round(ch / app.dpr));
-      if (bgCache) {
-        bgCache.resize(logicalW, logicalH, app.dpr);
-        if (bgCache.dirty) {
-          bgCache.render(ctx, function (bctx) {
-            const bw = bgCache.canvas.width;
-            const bh = bgCache.canvas.height;
-            bctx.setTransform(1, 0, 0, 1, 0, 0);
-            bctx.fillStyle = '#0f172a';
-            bctx.fillRect(0, 0, bw, bh);
-            bctx.fillStyle = '#13203b';
-            bctx.fillRect(0, bh * 0.42, bw, bh * 0.58);
-            bctx.fillStyle = '#162544';
-            bctx.fillRect(0, bh * 0.72, bw, bh * 0.28);
-            if (app.box) {
-              app.applyDesignTransform(bctx);
-              bctx.fillStyle = 'rgba(255, 255, 255, 0.05)';
-              roundRect(bctx, arena.x, arena.y, arena.w, arena.h, 28);
-              bctx.fill();
-              bctx.strokeStyle = 'rgba(37, 244, 238, 0.28)';
-              bctx.lineWidth = 3;
-              bctx.stroke();
-            }
-          }, null, null);
-        } else {
-          bgCache.restore(ctx, null);
-        }
-      } else {
-        ctx.setTransform(1, 0, 0, 1, 0, 0);
-        ctx.fillStyle = '#0f172a';
-        ctx.fillRect(0, 0, cw, ch);
-        ctx.fillStyle = '#13203b';
-        ctx.fillRect(0, ch * 0.42, cw, ch * 0.58);
-        ctx.fillStyle = '#162544';
-        ctx.fillRect(0, ch * 0.72, cw, ch * 0.28);
-      }
-      if (!app.box) return;
+      drawBackdrop(ctx, app.canvas);
+      const b = getLayout();
+      if (!b) return;
 
-      const box = app.box;
       const font = app.font;
-      const cx = (box.left + box.right) / 2;
-      const width = box.right - box.left;
-      const header = arena.y - box.top;
+      const k = app.store.kitchen;
+      const st = k.state;
+
       app.applyDesignTransform(ctx);
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
 
-      ctx.fillStyle = '#ffffff';
-      ctx.font = Math.min(46, header * 0.3) + 'px ' + font;
-      ctx.fillText('得分 ' + app.store.score + '   最高 ' + app.store.best, cx, box.top + header * 0.35, width);
-      ctx.fillStyle = 'rgba(255,255,255,0.72)';
-      ctx.font = Math.min(26, header * 0.18) + 'px ' + font;
-      ctx.fillText(hint, cx, box.top + header * 0.72, width);
-
-      if (!bgCache) {
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.05)';
-        roundRect(ctx, arena.x, arena.y, arena.w, arena.h, 28);
-        ctx.fill();
-        ctx.strokeStyle = 'rgba(37, 244, 238, 0.28)';
-        ctx.lineWidth = 3;
-        ctx.stroke();
+      // 结算画面
+      if (st.phase === 'settlement') {
+        renderHud(ctx, font, b, st);
+        renderSettlement(ctx, font, b, st);
+        return;
       }
 
-      for (const o of orbs) {
-        const bob = Math.sin(o.phase) * 4;
-        ctx.fillStyle = o.bonus ? '#ffd166' : '#fe2c55';
-        ctx.beginPath();
-        ctx.arc(o.x, o.y + bob, o.r, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = o.bonus ? '#1b1b1b' : '#ffffff';
-        ctx.font = o.r * 0.75 + 'px ' + font;
-        ctx.fillText('+' + o.value, o.x, o.y + bob);
+      // 1. 顶部 HUD
+      renderHud(ctx, font, b, st);
+
+      // 2. 顾客排队订单区
+      const selPot = st.pots[st.selectedPotId];
+      for (let i = 0; i < b.customers.length; i++) {
+        const customer = st.customers[i] || null;
+        const canDeliver = Boolean(
+          customer && st.pots.some((pt) => pt.unlocked && pt.stage === 'boiling' && matchesOrder(pt, customer.order))
+        );
+        drawCustomerCard(ctx, font, b.customers[i], customer, {
+          selected: Boolean(customer && customer.id === st.selectedCustomerId),
+          canDeliver,
+        });
       }
 
-      ctx.fillStyle = dragId !== null ? 'rgba(37, 244, 238, 0.32)' : 'rgba(37, 244, 238, 0.18)';
-      ctx.beginPath();
-      ctx.arc(player.x, player.y, player.r + 14, 0, Math.PI * 2);
+      // 3. 砂锅灶台区 (3×2)
+      const nextPrice = k.nextPotPrice();
+      const canBuy = nextPrice !== null && st.coins >= nextPrice;
+      for (const potRect of b.pots) {
+        const pot = st.pots[potRect.id];
+        drawClaypot(ctx, font, potRect, pot, {
+          selected: pot.id === st.selectedPotId,
+          animTime,
+          canBuy: !pot.unlocked && pot.id === st.potsUnlocked && canBuy,
+        });
+      }
+
+      // 4. 操作与垃圾桶快捷栏
+      renderActionBar(ctx, font, b, st);
+
+      // 5. 底部固定配料区
+      ctx.fillStyle = 'rgba(255, 250, 240, 0.72)';
+      roundRect(ctx, b.trayRect.x, b.trayRect.y, b.trayRect.w, b.trayRect.h, 16);
       ctx.fill();
-      ctx.fillStyle = '#25f4ee';
-      ctx.beginPath();
-      ctx.arc(player.x, player.y, player.r, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#0f172a';
-      ctx.font = player.r * 0.6 + 'px ' + font;
-      ctx.fillText(combo >= 2 ? 'x' + combo : '拖我', player.x, player.y);
+      ctx.strokeStyle = '#dec6a4';
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
 
-      for (const ef of effects) {
-        ctx.globalAlpha = Math.max(0, 1 - ef.t / 0.6);
-        ctx.fillStyle = ef.color;
-        ctx.font = '34px ' + font;
-        ctx.fillText(ef.text, ef.x, ef.y);
+      for (const gh of b.groupHeaders) {
+        drawText(ctx, font, gh.title, gh.x + 12, gh.y + gh.h / 2, 16, gh.color, 'left', gh.w - 24);
       }
-      ctx.globalAlpha = 1;
+
+      for (const ingRect of b.ingredients) {
+        const item = INGREDIENT_MAP[ingRect.id];
+        const status = k.getIngredientStatus(ingRect.id, st.selectedPotId);
+        drawIngredientButton(ctx, font, ingRect, item, status);
+      }
+
+      // 6. 底部实时指引条
+      const tb = b.tipBar;
+      const toneColors = {
+        info: { bg: '#3b2416', fg: '#fff4e0' },
+        good: { bg: '#1e7e45', fg: '#ffffff' },
+        warn: { bg: '#c76f12', fg: '#ffffff' },
+        bad: { bg: '#b91c1c', fg: '#ffffff' },
+      };
+      const tone = toneColors[st.noticeTone] || toneColors.info;
+      ctx.fillStyle = tone.bg;
+      roundRect(ctx, tb.x, tb.y, tb.w, tb.h, 12);
+      ctx.fill();
+      drawText(ctx, font, st.notice, tb.x + tb.w / 2, tb.y + tb.h / 2, 19, tone.fg, 'center', tb.w - 24);
+
+      // 7. 锅上飘字即时反馈（同锅多个飘字错开垂直间距，避免重叠）
+      const perPotStack = {};
+      for (let i = st.popups.length - 1; i >= 0; i--) {
+        const pop = st.popups[i];
+        const stackIdx = perPotStack[pop.potId] || 0;
+        perPotStack[pop.potId] = stackIdx + 1;
+        const potRect = b.pots[pop.potId] || b.pots[0];
+        const px = potRect.x + potRect.w / 2;
+        const py = potRect.y + potRect.h * 0.36 - pop.t * 46 - stackIdx * 28;
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, 1 - pop.t / 1.1);
+        drawText(ctx, font, pop.text, px, py, 22, pop.color);
+        ctx.restore();
+      }
     },
   };
 }
